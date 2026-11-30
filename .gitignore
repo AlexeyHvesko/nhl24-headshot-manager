@@ -1,0 +1,67 @@
+# === Бинарные игровые файлы EA (лицензионный контент) ===
+game/
+*.cas
+*.toc
+*.sb
+
+# === Пользовательские данные и бэкапы ===
+user/mods_backup/
+user/
+
+# === Временные и исследовательские файлы ===
+tools/__pycache__/
+tools/*.pyc
+tools/chunk185_*.bin
+tools/p25291_orig_decomp.bin
+tools/p26034_orig_decomp.bin
+tools/p890_texture.bin
+tools/*_swizzled.bin
+tools/*_compressed.bin
+tools/roster_block_*.bin
+tools/murray_roster_block_compressed.bin
+tools/test_encoded_bc3.bin
+
+# === Тестовые/экспериментальные PNG (промежуточные) ===
+tools/perm_*.png
+tools/test_*.png
+tools/pyswizzle_*.png
+tools/portrait_aligned_*.png
+tools/test_xor_*.png
+tools/test_macro*.png
+tools/test_morton.png
+
+# === Кэш-файлы ===
+tools/portrait_index_cache.json
+
+# === Декомпрессированные чанки (генерируются автоматически) ===
+tools/chunk185_decomp.bin
+tools/chunk185_current_decomp.bin
+tools/chunk185_orig.bin
+
+# === Лаунчеры и .dll игры (не нужны партнёру) ===
+Install.bat
+launcher.exe
+msvcp140.dll
+msvcp140_atomic_wait.dll
+vcruntime140.dll
+vcruntime140_1.dll
+nhl24.exe
+nhl24_new.exe
+nhl24_new.exe.bak_*
+background.png
+btn.png
+ps4_pad.png
+"Mod Russia Belarus.bat"
+"Mod Custom Headshot.bat"
+"Play NHL 24.bat"
+README.txt
+README_ENG.txt
+README_RUS.txt
+extras/
+game-UPDATE/
+source_changes/
+
+# === Системное ===
+.DS_Store
+Thumbs.db
+*.log
