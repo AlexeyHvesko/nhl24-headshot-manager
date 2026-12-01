@@ -95,11 +95,12 @@ def encode_image_to_bc3(img):
     return bytes(blocks)
 
 # Test encoding and decoding round-trip on custom_headshot_512x256.png!
-src = Image.open(r'E:/NHL24PC/tools/custom_headshot_512x256.png')
-print(f"Encoding {src.size} image to linear BC3...")
-bc3_data = encode_image_to_bc3(src)
-print(f"Encoded linear BC3 size: {len(bc3_data)} bytes (expected: 131,072)")
+if __name__ == "__main__":
+    src = Image.open(r'E:/NHL24PC/tools/custom_headshot_512x256.png')
+    print(f"Encoding {src.size} image to linear BC3...")
+    bc3_data = encode_image_to_bc3(src)
+    print(f"Encoded linear BC3 size: {len(bc3_data)} bytes (expected: 131,072)")
 
-with open(r'E:/NHL24PC/tools/test_encoded_bc3.bin', 'wb') as f:
-    f.write(bc3_data)
-print("Round-trip test successfully encoded!")
+    with open(r'E:/NHL24PC/tools/test_encoded_bc3.bin', 'wb') as f:
+        f.write(bc3_data)
+    print("Round-trip test successfully encoded!")

@@ -691,8 +691,8 @@ def save_modified_meta(meta: dict[str, dict]) -> None:
 class HeadshotManagerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("NHL 24 PC — Менеджер и интерактивный редактор портретов")
-        self.root.geometry("1160x730")
+        self.root.title("NHL 24 PC — Менеджер модов (Портреты / Логотипы / Арена)")
+        self.root.geometry("1260x780")
         self.root.configure(bg="#111622")
 
         self.players: list[dict] = []
@@ -758,11 +758,28 @@ class HeadshotManagerApp:
 
         top = tk.Frame(self.root, bg="#161D2E", pady=10, padx=16)
         top.pack(fill=tk.X)
-        tk.Label(top, text="NHL 24 PC — Менеджер портретов игроков", bg="#161D2E", fg="#FFFFFF", font=("Segoe UI", 14, "bold")).pack(side=tk.LEFT)
+        tk.Label(top, text="NHL 24 PC — Менеджер модов", bg="#161D2E", fg="#FFFFFF", font=("Segoe UI", 14, "bold")).pack(side=tk.LEFT)
         self.status_lbl = tk.Label(top, text="Загрузка базы...", bg="#161D2E", fg="#A3BE8C", font=("Segoe UI", 10))
         self.status_lbl.pack(side=tk.RIGHT)
 
-        main = tk.Frame(self.root, bg="#111622", padx=14, pady=12)
+        style.configure("Dark.TNotebook", background="#111622", borderwidth=0)
+        style.configure("Dark.TNotebook.Tab", background="#1B2336", foreground="#C8D3E6", padding=[16, 8], font=("Segoe UI", 10, "bold"))
+        style.map("Dark.TNotebook.Tab", background=[("selected", "#2E6F40")], foreground=[("selected", "#FFFFFF")])
+
+        self.notebook = ttk.Notebook(self.root, style="Dark.TNotebook")
+        self.notebook.pack(fill=tk.BOTH, expand=True)
+
+        portraits_tab = tk.Frame(self.notebook, bg="#111622")
+        self.notebook.add(portraits_tab, text="  Портреты игроков  ")
+
+        from logos_manager import LogosTab
+        from arena_manager import ArenaTab
+        self.logos_tab = LogosTab(self.notebook)
+        self.arena_tab = ArenaTab(self.notebook)
+        self.notebook.add(self.logos_tab, text="  Логотипы клуба  ")
+        self.notebook.add(self.arena_tab, text="  Арена (Борта)  ")
+
+        main = tk.Frame(portraits_tab, bg="#111622", padx=14, pady=12)
         main.pack(fill=tk.BOTH, expand=True)
 
         # Left column: League/Team Filters + Search + Player List
