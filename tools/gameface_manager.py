@@ -225,18 +225,22 @@ def scan_generic_head_slots(force_refresh: bool = False) -> dict[int, dict]:
     return {v["headid"]: v for v in all_slots.values() if v["kind"] == "generic" and v["headid"] is not None}
 
 
+def _decompress_oodle_blocks(cdata: bytes, expected_unc: int) -> bytes:
+    raw = bytearray()
+    p = 0
+    while p + 8 <= len(cdata) and len(raw) < expected_unc:
+        u, _fl, co, c16 = struct.unpack(">IBBH", cdata[p:p + 8])
+        c = ((co & 0x0F) << 16) | c16
+        raw.extend(oodle_decompress(cdata[p + 8:p + 8 + c], u))
+        p += 8 + c
+    return bytes(raw[:expected_unc])
+
+
 def _read_chunk_decompressed(cas_path: str, offset: int, size: int, expected_unc: int) -> bytes:
     with open(cas_path, "rb") as f:
         f.seek(offset)
         cdata = f.read(size)
-    raw = bytearray()
-    p = 0
-    while p < len(cdata) and len(raw) < expected_unc:
-        u, _fl, co, c16 = struct.unpack(">IBBH", cdata[p:p + 8])
-        c = ((co & 0xF) << 16) | c16
-        raw.extend(oodle_decompress(cdata[p + 8:p + 8 + c], u))
-        p += 8 + c
-    return bytes(raw[:expected_unc])
+    return _decompress_oodle_blocks(cdata, expected_unc)
 
 
 def decode_head_uv(slot: dict, from_backup: bool = False) -> Image.Image:
@@ -245,15 +249,7 @@ def decode_head_uv(slot: dict, from_backup: bool = False) -> Image.Image:
     bak_path = os.path.join(BACKUP_DIR, f"{slot['key']}_orig.bin")
     if from_backup and os.path.exists(bak_path):
         with open(bak_path, "rb") as f:
-            buf = f.read()
-        p = 0
-        raw_ba = bytearray()
-        while p < len(buf) and len(raw_ba) < total_unc:
-            u, _fl, co, c16 = struct.unpack(">IBBH", buf[p:p + 8])
-            c = ((co & 0x0F) << 16) | c16
-            raw_ba.extend(oodle_decompress(buf[p + 8:p + 8 + c], u))
-            p += 8 + c
-        raw = bytes(raw_ba[:total_unc])
+            raw = _decompress_oodle_blocks(f.read(), total_unc)
     else:
         raw = _read_chunk_decompressed(slot["cas"], slot["offset"], slot["size"], total_unc)
     lin = pyswizzle.ps4_deswizzle(raw[:524288], (1024, 1024), (4, 4), 8)
@@ -923,7 +919,15 @@ class GamefaceTab(tk.Frame):
             save_modified_gamefaces(self.modified_meta)
             self._apply_filter()
             self.base_uv_img = decode_head_uv(slot)
+            self._dst_lm_cache = None
             self._show_canvas(self.cur_canvas, self.base_uv_img, "_cur_tk")
+            if self.photo_img is not None:
+                self._recompute_preview()
+            else:
+                self.result_uv_img = None
+                self._show_canvas(self.res_canvas, None, "_res_tk")
+                self.btn_install.config(state=tk.DISABLED)
+            self.btn_restore.config(state=tk.DISABLED)
             self.lbl_status.config(text=f"Оригинал {self.selected_key} восстановлен.")
             messagebox.showinfo("Готово!", f"Оригинал {self.selected_key} восстановлен.")
         except Exception as e:

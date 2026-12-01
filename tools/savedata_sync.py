@@ -12,6 +12,25 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EDITS_META_PATH = os.path.join(ROOT_DIR, "user", "mods_backup", "ubpc_custom_edits.json")
 SAVES_BACKUP_DIR = os.path.join(ROOT_DIR, "user", "mods_backup", "savedata_backups")
 
+DEFAULT_TABLE_RLOW: dict[str, dict[str, int]] = {
+    "ubPc": {
+        "tHoo": -1, "xVYH": -1, "AEHM": -1, "QOur": -1, "ZbNy": -1, "gZCm": -1,
+        "OeNu": -1, "RAXG": -1, "Uyza": -1, "dbBW": -1, "eYRz": -1, "AQdN": -1,
+        "GowQ": -1, "SZeY": -1, "dXei": -1, "gkKW": -1, "nLzZ": -1, "rhhC": -1,
+        "vgWu": -1, "yhnf": -256, "BXgY": -1, "dXSB": -1, "fwFd": -1, "oENT": -1,
+        "DECd": -1, "JOpO": -1, "TBmW": -1,
+    },
+    "dSvy": {
+        "vuvk": -1, "wZsE": -1, "yNtf": -1, "Bddj": -1, "BJvn": -1, "CINa": -1,
+        "dXrY": -1, "dDdU": -1, "eetx": -1, "eKLh": -1, "mBef": -1, "AkYV": -1,
+        "AQqR": -1, "DBkc": -1, "JeAq": -1, "qEsn": -1, "tzoh": -16, "Iugq": -1,
+        "LnUP": -1, "LTmf": -1, "QoMA": -1, "Sdwo": -1,
+    },
+    "mHuy": {
+        "auWp": -1, "vRxQ": -1, "wZsE": -1, "mBef": -1, "tzoh": -16, "QoMA": -1,
+    },
+}
+
 
 def _t3db_mpeg2_crc32(data: bytes) -> int:
     """Compute EA T3DB table CRC32 (IEEE normal 0x04C11DB7, init=0xFFFFFFFF, xorout=0)."""
@@ -53,6 +72,10 @@ def record_ubpc_edit(
     headid: int | None = None,
     headtexture: int | None = None,
     appearance: dict[str, int] | None = None,
+    bio: dict[str, int] | None = None,
+    skater_stats: dict[str, int] | None = None,
+    goalie_stats: dict[str, int] | None = None,
+    game_ids: list[int] | None = None,
 ) -> dict[str, dict]:
     edits = load_ubpc_edits()
     entry = edits.setdefault(str(pid), {})
@@ -66,7 +89,28 @@ def record_ubpc_edit(
         entry["headtexture"] = int(headtexture)
     if appearance:
         entry.setdefault("appearance", {}).update({k: int(v) for k, v in appearance.items()})
+    if bio:
+        entry.setdefault("bio", {}).update({k: int(v) for k, v in bio.items()})
+    if skater_stats:
+        entry.setdefault("skater_stats", {}).update({k: int(v) for k, v in skater_stats.items()})
+    if goalie_stats:
+        entry.setdefault("goalie_stats", {}).update({k: int(v) for k, v in goalie_stats.items()})
+    if game_ids:
+        entry["game_ids"] = sorted({int(x) for x in game_ids})
     save_ubpc_edits(edits)
+    return edits
+
+
+def remove_stats_edit(pid: int) -> dict[str, dict]:
+    """Remove saved bio/skater_stats/goalie_stats edits for pid while keeping name/appearance if present."""
+    edits = load_ubpc_edits()
+    key = str(pid)
+    if key in edits:
+        for k in ("bio", "skater_stats", "goalie_stats"):
+            edits[key].pop(k, None)
+        if not any(k in edits[key] for k in ("fname", "lname", "headid", "headtexture", "appearance")):
+            edits.pop(key, None)
+        save_ubpc_edits(edits)
     return edits
 
 
@@ -85,10 +129,20 @@ def _extract_lz4_t3db(raw: bytes) -> tuple[int, bytearray] | None:
     lz_off = raw.find(b"\x04\x22\x4d\x18")
     if lz_off < 17:
         return None
+    sec_off = lz_off - 17
+    old_payload_len = struct.unpack_from("<Q", raw, sec_off)[0]
+    old_sec_end = sec_off + 16 + old_payload_len
+    if old_payload_len >= 8 and old_sec_end <= len(raw):
+        lz_slice = raw[lz_off:old_sec_end - 4]
+    else:
+        lz_slice = raw[lz_off:]
     try:
-        decomp = bytearray(lz4.frame.decompress(raw[lz_off:]))
+        decomp = bytearray(lz4.frame.decompress(lz_slice))
     except Exception:
-        return None
+        try:
+            decomp = bytearray(lz4.frame.decompress(raw[lz_off:]))
+        except Exception:
+            return None
     db_off = decomp.find(b"DB\x00\x08")
     if db_off == -1:
         return None
@@ -128,27 +182,91 @@ def find_t3db_saves(root_dir: str = ROOT_DIR) -> list[dict]:
     return results
 
 
+def _patch_t3db_int_table(
+    chunk_bytes: bytearray,
+    tbl_off: int,
+    tbl_end: int,
+    key_field: str,
+    updates_by_key: dict[int, dict[str, int]],
+    rlow_map: dict[str, int],
+) -> int:
+    """Patch integer fields in any T3DB table keyed by key_field and update MPEG-2 CRC32."""
+    if not updates_by_key:
+        return 0
+    hdr = struct.unpack_from("<10I", chunk_bytes, tbl_off)
+    rec_sz = hdr[2]
+    cur_rec = (hdr[5] >> 16) & 0xFFFF
+    num_fields = hdr[7]
+    desc_base = tbl_off + 40
+
+    wanted = {key_field}
+    for upd in updates_by_key.values():
+        wanted.update(upd.keys())
+
+    field_map: dict[str, tuple[int, int]] = {}
+    for i in range(num_fields):
+        _ftype, bit_off, fsn_b, bit_depth = struct.unpack_from("<II4sI", chunk_bytes, desc_base + i * 16)
+        fsn = fsn_b.decode("latin-1")
+        if fsn in wanted:
+            field_map[fsn] = (bit_off, bit_depth)
+
+    if key_field not in field_map:
+        return 0
+
+    k_off, k_depth = field_map[key_field]
+    k_mask = (1 << k_depth) - 1
+    k_rlow = rlow_map.get(key_field, 0)
+    rec_base = desc_base + num_fields * 16
+    updated_records = 0
+
+    for i in range(cur_rec):
+        pos = rec_base + i * rec_sz
+        rec = chunk_bytes[pos:pos + rec_sz]
+        val_le = int.from_bytes(rec, "little")
+        cur_key = ((val_le >> k_off) & k_mask) + k_rlow
+        upd = updates_by_key.get(cur_key)
+        if not upd:
+            continue
+
+        int_changed = False
+        for fkey, fval in upd.items():
+            if fkey in field_map:
+                f_off_b, f_depth = field_map[fkey]
+                f_mask = (1 << f_depth) - 1
+                f_raw = (int(fval) - rlow_map.get(fkey, 0)) & f_mask
+                val_le = (val_le & ~(f_mask << f_off_b)) | (f_raw << f_off_b)
+                int_changed = True
+        if int_changed:
+            chunk_bytes[pos:pos + rec_sz] = val_le.to_bytes(rec_sz, "little")
+            updated_records += 1
+
+    if updated_records > 0 and tbl_end < len(chunk_bytes):
+        new_crc = _t3db_mpeg2_crc32(bytes(chunk_bytes[tbl_off + 40:tbl_end]))
+        struct.pack_into("<I", chunk_bytes, tbl_end, new_crc)
+    return updated_records
+
+
 def apply_ubpc_edits_to_t3db_buffer(
     chunk_bytes: bytearray,
     edits_by_pid: dict[int, dict],
 ) -> int:
-    """Apply {pid: edit_dict} onto an uncompressed T3DB buffer (Chunk 185 or savedata DB) in-place."""
+    """Apply {pid: edit_dict} onto an uncompressed T3DB buffer (ubPc + dSvy + mHuy) in-place."""
     db_off = chunk_bytes.find(b"DB\x00\x08")
     if db_off == -1:
         raise RuntimeError("Сигнатура DB\\x00\\x08 не найдена")
 
-    ubpc_rlow: dict[str, int] = {}
+    rlow_by_tbl: dict[str, dict[str, int]] = {k: dict(v) for k, v in DEFAULT_TABLE_RLOW.items()}
     xml_start = chunk_bytes.find(b"<database", 0, db_off)
     if xml_start != -1:
         root = ET.fromstring(bytes(chunk_bytes[xml_start:db_off]).decode("latin-1"))
         for tbl_el in root.findall(".//table"):
-            if tbl_el.attrib.get("shortname") == "ubPc":
-                ubpc_rlow = {
+            t_sn = tbl_el.attrib.get("shortname")
+            if t_sn:
+                rlow_by_tbl[t_sn] = {
                     f_el.attrib.get("shortname"): int(f_el.attrib.get("rangelow", "0"))
                     for f_el in tbl_el.findall(".//field")
                     if f_el.attrib.get("shortname")
                 }
-                break
 
     _magic, _unk1, _db_sz, _unk2, tbl_count, _unk3 = struct.unpack_from("<4sIIIII", chunk_bytes, db_off)
     dir_start = db_off + 24
@@ -159,15 +277,16 @@ def apply_ubpc_edits_to_t3db_buffer(
         tbl_list.append((dir_end + rel_off, name_b.decode("latin-1")))
     tbl_list.sort()
 
-    ubpc_off, ubpc_end = None, None
+    tbl_bounds: dict[str, tuple[int, int]] = {}
     for idx_t, (toff, tname) in enumerate(tbl_list):
-        if tname == "ubPc":
-            ubpc_off = toff
-            ubpc_end = tbl_list[idx_t + 1][0] if idx_t + 1 < len(tbl_list) else len(chunk_bytes)
-            break
-    if ubpc_off is None:
+        tend = tbl_list[idx_t + 1][0] if idx_t + 1 < len(tbl_list) else len(chunk_bytes)
+        tbl_bounds[tname] = (toff, tend)
+
+    if "ubPc" not in tbl_bounds:
         raise RuntimeError("Таблица ubPc не найдена")
 
+    ubpc_off, ubpc_end = tbl_bounds["ubPc"]
+    ubpc_rlow = rlow_by_tbl.get("ubPc", {})
     hdr = struct.unpack_from("<10I", chunk_bytes, ubpc_off)
     rec_sz = hdr[2]
     cur_rec = (hdr[5] >> 16) & 0xFFFF
@@ -175,9 +294,16 @@ def apply_ubpc_edits_to_t3db_buffer(
     desc_base = ubpc_off + 40
 
     wanted_set = {
-        "lOnr", "HdeP", "QbMR", "pPaD", "CbNl",
+        "lOnr", "wBIz", "HdeP", "QbMR", "pPaD", "CbNl",
         "KTDQ", "Zufj", "YQMS", "YVhA", "RAXG", "uGEA", "Upwy", "oUIh", "qgwv", "NDxv", "Uyza",
+        "vjla", "gkKW", "AQdN", "GRkp", "ypBQ", "sNZW", "sVRt", "qFnd", "JKLp", "Kswi", "Lelh",
     }
+    for ed in edits_by_pid.values():
+        if ed.get("bio"):
+            wanted_set.update(ed["bio"].keys())
+        if ed.get("appearance"):
+            wanted_set.update(ed["appearance"].keys())
+
     field_map: dict[str, tuple[int, int]] = {}
     for i in range(num_fields):
         _ftype, bit_off, fsn_b, bit_depth = struct.unpack_from("<II4sI", chunk_bytes, desc_base + i * 16)
@@ -196,7 +322,19 @@ def apply_ubpc_edits_to_t3db_buffer(
     l_off, l_depth = field_map["lOnr"]
     l_mask = (1 << l_depth) - 1
     l_rlow = ubpc_rlow.get("lOnr", 0)
-    updated_records = 0
+    w_info = field_map.get("wBIz")
+    w_rlow = ubpc_rlow.get("wBIz", 0)
+
+    updated_ubpc = 0
+    skater_updates_by_gid: dict[int, dict[str, int]] = {}
+    goalie_updates_by_gid: dict[int, dict[str, int]] = {}
+
+    for pid, ed in edits_by_pid.items():
+        for g in ed.get("game_ids") or ():
+            if ed.get("skater_stats"):
+                skater_updates_by_gid[int(g)] = dict(ed["skater_stats"])
+            if ed.get("goalie_stats"):
+                goalie_updates_by_gid[int(g)] = dict(ed["goalie_stats"])
 
     for i in range(cur_rec):
         pos = rec_base + i * rec_sz
@@ -207,7 +345,19 @@ def apply_ubpc_edits_to_t3db_buffer(
         if not ed:
             continue
 
-        int_updates: dict[str, int] = dict(ed.get("appearance") or {})
+        if w_info is not None:
+            w_off, w_depth = w_info
+            cur_gid = ((val_le >> w_off) & ((1 << w_depth) - 1)) + w_rlow
+            if ed.get("skater_stats"):
+                skater_updates_by_gid[cur_gid] = dict(ed["skater_stats"])
+            if ed.get("goalie_stats"):
+                goalie_updates_by_gid[cur_gid] = dict(ed["goalie_stats"])
+
+        int_updates: dict[str, int] = {}
+        if ed.get("appearance"):
+            int_updates.update(ed["appearance"])
+        if ed.get("bio"):
+            int_updates.update(ed["bio"])
         if "headid" in ed:
             int_updates["pPaD"] = ed["headid"]
         if "headtexture" in ed:
@@ -224,21 +374,40 @@ def apply_ubpc_edits_to_t3db_buffer(
         if int_changed:
             chunk_bytes[pos:pos + rec_sz] = val_le.to_bytes(rec_sz, "little")
 
+        str_changed = False
         if "fname" in ed and "HdeP" in field_map:
             fn_bytes = _encode_str_field(ed["fname"], field_map["HdeP"][1] // 8)
             f_off = field_map["HdeP"][0] // 8
             chunk_bytes[pos + f_off:pos + f_off + len(fn_bytes)] = fn_bytes
+            str_changed = True
         if "lname" in ed and "QbMR" in field_map:
             ln_bytes = _encode_str_field(ed["lname"], field_map["QbMR"][1] // 8)
             q_off = field_map["QbMR"][0] // 8
             chunk_bytes[pos + q_off:pos + q_off + len(ln_bytes)] = ln_bytes
-        updated_records += 1
+            str_changed = True
 
-    if updated_records > 0 and ubpc_end < len(chunk_bytes):
+        if int_changed or str_changed:
+            updated_ubpc += 1
+
+    if updated_ubpc > 0 and ubpc_end < len(chunk_bytes):
         new_crc = _t3db_mpeg2_crc32(bytes(chunk_bytes[ubpc_off + 40:ubpc_end]))
         struct.pack_into("<I", chunk_bytes, ubpc_end, new_crc)
 
-    return updated_records
+    updated_dsvy = 0
+    if skater_updates_by_gid and "dSvy" in tbl_bounds:
+        d_off, d_end = tbl_bounds["dSvy"]
+        updated_dsvy = _patch_t3db_int_table(
+            chunk_bytes, d_off, d_end, "wBIz", skater_updates_by_gid, rlow_by_tbl.get("dSvy", {})
+        )
+
+    updated_mhuy = 0
+    if goalie_updates_by_gid and "mHuy" in tbl_bounds:
+        m_off, m_end = tbl_bounds["mHuy"]
+        updated_mhuy = _patch_t3db_int_table(
+            chunk_bytes, m_off, m_end, "wBIz", goalie_updates_by_gid, rlow_by_tbl.get("mHuy", {})
+        )
+
+    return updated_ubpc + updated_dsvy + updated_mhuy
 
 
 def patch_save_file(save_path: str, edits_by_pid: dict[int, dict], root_dir: str = ROOT_DIR) -> int:
@@ -263,6 +432,12 @@ def patch_save_file(save_path: str, edits_by_pid: dict[int, dict], root_dir: str
     if not os.path.exists(bak_path):
         shutil.copy2(save_path, bak_path)
 
+    sec4_off = lz_off - 17
+    old_payload_len = struct.unpack_from("<Q", raw, sec4_off)[0]
+    old_sec4_total = 16 + old_payload_len
+    old_sec4_end = sec4_off + old_sec4_total
+    tail_bytes = raw[old_sec4_end:] if old_sec4_end <= len(raw) else b""
+
     new_lz = lz4.frame.compress(
         bytes(decomp),
         compression_level=9,
@@ -274,10 +449,10 @@ def patch_save_file(save_path: str, edits_by_pid: dict[int, dict], root_dir: str
     comp_flag = raw[lz_off - 1:lz_off]  # usually b"\x01"
     new_sec4 = comp_flag + new_lz + struct.pack("<I", len(decomp))
     hdr = bytearray(raw[:lz_off - 1])
-    struct.pack_into("<Q", hdr, lz_off - 17, len(new_sec4))
+    struct.pack_into("<Q", hdr, sec4_off, len(new_sec4))
 
     with open(save_path, "wb") as f:
-        f.write(bytes(hdr) + new_sec4)
+        f.write(bytes(hdr) + new_sec4 + tail_bytes)
         f.flush()
 
     idx_path = os.path.join(os.path.dirname(save_path), "INDEX")
@@ -287,15 +462,19 @@ def patch_save_file(save_path: str, edits_by_pid: dict[int, dict], root_dir: str
             shutil.copy2(idx_path, bak_idx)
         with open(idx_path, "rb") as f:
             idx_buf = bytearray(f.read())
-        sec4_off = lz_off - 17
         new_sec4_total = 16 + len(new_sec4)
+        delta = new_sec4_total - old_sec4_total
         for r_i in range(len(idx_buf) // 80):
             base_r = r_i * 80
-            _unk, _sz, r_off, _end = struct.unpack_from("<QQQQ", idx_buf, base_r + 32)
+            _unk, r_sz, r_off, r_end = struct.unpack_from("<QQQQ", idx_buf, base_r + 32)
+            if r_sz == 0 and r_off == 0 and r_end == 0:
+                continue
             if r_off == sec4_off:
                 struct.pack_into("<Q", idx_buf, base_r + 40, new_sec4_total)
                 struct.pack_into("<Q", idx_buf, base_r + 56, sec4_off + new_sec4_total)
-                break
+            elif r_off >= old_sec4_end:
+                struct.pack_into("<Q", idx_buf, base_r + 48, r_off + delta)
+                struct.pack_into("<Q", idx_buf, base_r + 56, r_end + delta)
         with open(idx_path, "wb") as f:
             f.write(bytes(idx_buf))
             f.flush()

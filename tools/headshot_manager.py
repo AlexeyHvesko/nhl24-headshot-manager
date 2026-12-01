@@ -444,8 +444,38 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
         {
             "lOnr", "wBIz", "HdeP", "QbMR", "MFzJ", "dXSB", "SvcL", "kKYN", "pPaD", "CbNl",
             "KTDQ", "Zufj", "YQMS", "YVhA", "RAXG", "uGEA", "Upwy", "oUIh", "qgwv", "NDxv", "Uyza",
+            "vjla", "gkKW", "AQdN", "GRkp", "ypBQ", "sNZW", "sVRt", "qFnd", "JKLp", "Kswi", "Lelh",
         }
     )
+
+    skater_stat_fields = {
+        "wBIz", "QgFs", "HJqY", "yBUg", "tEok", "QoMA", "mBef", "wZsE", "tzoh",
+        "JGFa", "tPzs", "sWCm", "ndGk", "RRDb", "uSTl",
+        "hFLF", "hzGi", "yqvu", "sWRi", "VREL", "rEzf", "Ttmh",
+        "AdEb", "Fxkc", "qYyp", "XOqY", "DjIk",
+        "EebO", "ejvH", "BBQK", "JvCD",
+        "dURo", "zXqY", "NvCi", "Wcju",
+        "dLlV", "VwrK", "XqhS", "ZaRf",
+        "pvTO", "ytUT", "SrRz",
+        "wsio", "rYOP", "Okso", "BUes",
+    }
+    goalie_stat_fields = {
+        "wBIz", "QgFs", "HJqY", "tEok", "QoMA", "mBef", "wZsE", "tzoh",
+        "JGFa", "tPzs", "sWCm", "ndGk", "RRDb", "uSTl",
+        "hFLF", "dhJI", "NSSF", "vkBe",
+        "lIcv", "mhsm", "qrTD", "xuje", "RNMn",
+        "Bgdf", "HXim", "quhN", "PhqU",
+        "HKiS", "jxLo", "dURo", "xNML", "ZaRf",
+        "AdEb", "qYyp", "DjIk", "BUes", "Okso", "IkVU",
+    }
+    dsvy_by_gid: dict[int, dict] = {}
+    if "dSvy" in tbl_offsets:
+        for r in _read_t3db_table(db, tbl_offsets, rangelow_map, "dSvy", skater_stat_fields):
+            dsvy_by_gid[r["wBIz"]] = r
+    mhuy_by_gid: dict[int, dict] = {}
+    if "mHuy" in tbl_offsets:
+        for r in _read_t3db_table(db, tbl_offsets, rangelow_map, "mHuy", goalie_stat_fields):
+            mhuy_by_gid[r["wBIz"]] = r
 
     leagues: dict[int, dict] = {}
     for r in fslk_rows:
@@ -523,6 +553,8 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
         lids = {teams[tid]["league_id"] for tid in tids if tid in teams}
 
         if pid not in players_by_pid:
+            is_g = (gid in mhuy_by_gid) or (r["vjla"] == 4)
+            stat_src = mhuy_by_gid.get(gid) if is_g else dsvy_by_gid.get(gid)
             players_by_pid[pid] = {
                 "pid": pid,
                 "gid": gid,
@@ -534,6 +566,22 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
                 "headid": r["pPaD"],
                 "headtexture": r["CbNl"],
                 "is_generic": r["pPaD"] >= 50000,
+                "is_goalie": is_g,
+                "bio": {
+                    "vjla": r["vjla"],
+                    "gkKW": r["gkKW"],
+                    "AQdN": r["AQdN"],
+                    "GRkp": r["GRkp"],
+                    "ypBQ": r["ypBQ"],
+                    "sNZW": r["sNZW"],
+                    "sVRt": r["sVRt"],
+                    "qFnd": r["qFnd"],
+                    "JKLp": r["JKLp"],
+                    "Kswi": r["Kswi"],
+                    "Lelh": r["Lelh"],
+                },
+                "stats": dict(stat_src) if stat_src else {},
+                "ovr": stat_src.get("hFLF", 0) if stat_src else 0,
                 "appearance": {
                     "KTDQ": r["KTDQ"],
                     "Zufj": r["Zufj"],
@@ -554,6 +602,11 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
             existing = players_by_pid[pid]
             if gid not in existing["game_ids"]:
                 existing["game_ids"].append(gid)
+            if not existing.get("stats"):
+                stat_src = mhuy_by_gid.get(gid) if existing.get("is_goalie") else dsvy_by_gid.get(gid)
+                if stat_src:
+                    existing["stats"] = dict(stat_src)
+                    existing["ovr"] = stat_src.get("hFLF", 0)
             existing["team_ids"].update(tids)
             existing["league_ids"].update(lids)
 
@@ -596,9 +649,20 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
         key=lambda x: (0 if x["is_generic"] else 1, x["headid"]),
     )
 
+    xfactor_examples: dict[int, list[str]] = {}
+    for p in sorted(players, key=lambda x: -x.get("ovr", 0)):
+        st = p.get("stats") or {}
+        for col in ("JGFa", "tPzs", "sWCm", "ndGk", "RRDb", "uSTl"):
+            xf_id = st.get(col, 0)
+            if xf_id > 0:
+                lst = xfactor_examples.setdefault(xf_id, [])
+                if p["full_name"] not in lst and len(lst) < 3:
+                    lst.append(p["full_name"])
+
     return {
         "players": players,
         "head_catalog": head_catalog,
+        "xfactor_examples": xfactor_examples,
         "teams": teams,
         "leagues": leagues,
         "roster_links": roster_links,
@@ -662,50 +726,15 @@ def _t3db_mpeg2_crc32(data: bytes) -> int:
     return c
 
 
-def update_player_ubpc_in_chunk185(
-    pid: int,
-    new_fname: str | None = None,
-    new_lname: str | None = None,
-    new_headid: int | None = None,
-    new_headtexture: int | None = None,
-    appearance_updates: dict[str, int] | None = None,
-    toc_path: str | None = None,
-    root_dir: str = ROOT_DIR,
-) -> int:
-    """Update HdeP/QbMR/pPaD/CbNl/appearance for all ubPc records matching pid, with T3DB CRC32 and TOC sync."""
-    from savedata_sync import apply_ubpc_edits_to_t3db_buffer
-
-    if toc_path is None:
-        toc_path = os.path.join(root_dir, "game-UPDATE", "Patch", "Gen4b", "globals.toc")
-    is_patch, cas_idx, offset, size = resolve_chunk185_location(toc_path)
-    cas_path = resolve_cas_path(is_patch, cas_idx, root_dir=root_dir)
-
-    bak_dir = os.path.join(root_dir, "user", "mods_backup")
-    os.makedirs(bak_dir, exist_ok=True)
-    bak_c185 = os.path.join(bak_dir, "chunk185_orig_for_names.bin")
-    if not os.path.exists(bak_c185):
-        with open(cas_path, "rb") as f:
-            f.seek(offset)
-            with open(bak_c185, "wb") as bf:
-                bf.write(f.read(size))
-
-    chunk_bytes = bytearray(decompress_chunk185(cas_path, offset, size))
-    ed: dict = {}
-    if new_fname is not None:
-        ed["fname"] = new_fname
-    if new_lname is not None:
-        ed["lname"] = new_lname
-    if new_headid is not None:
-        ed["headid"] = new_headid
-    if new_headtexture is not None:
-        ed["headtexture"] = new_headtexture
-    if appearance_updates:
-        ed["appearance"] = dict(appearance_updates)
-
-    updated = apply_ubpc_edits_to_t3db_buffer(chunk_bytes, {pid: ed})
-    if updated == 0:
-        raise RuntimeError(f"Игрок p{pid} не найден в таблице ubPc")
-
+def _pack_and_write_chunk185(
+    chunk_bytes: bytearray | bytes,
+    cas_path: str,
+    cas_idx: int,
+    offset: int,
+    size: int,
+    toc_path: str,
+    bak_c185: str,
+) -> None:
     cas_tail_space = os.path.getsize(cas_path) - offset
     max_slot = max(size, os.path.getsize(bak_c185) if os.path.exists(bak_c185) else size)
     if cas_idx >= 2 and cas_tail_space >= size:
@@ -746,7 +775,105 @@ def update_player_ubpc_in_chunk185(
             f.write(bytes(toc_data))
             f.flush()
 
+
+def update_player_ubpc_in_chunk185(
+    pid: int,
+    new_fname: str | None = None,
+    new_lname: str | None = None,
+    new_headid: int | None = None,
+    new_headtexture: int | None = None,
+    appearance_updates: dict[str, int] | None = None,
+    bio_updates: dict[str, int] | None = None,
+    skater_stats: dict[str, int] | None = None,
+    goalie_stats: dict[str, int] | None = None,
+    game_ids: list[int] | None = None,
+    toc_path: str | None = None,
+    root_dir: str = ROOT_DIR,
+) -> int:
+    """Update ubPc/dSvy/mHuy records matching pid/game_ids in Chunk 185, with T3DB CRC32 and TOC sync."""
+    from savedata_sync import apply_ubpc_edits_to_t3db_buffer
+
+    if toc_path is None:
+        toc_path = os.path.join(root_dir, "game-UPDATE", "Patch", "Gen4b", "globals.toc")
+    is_patch, cas_idx, offset, size = resolve_chunk185_location(toc_path)
+    cas_path = resolve_cas_path(is_patch, cas_idx, root_dir=root_dir)
+
+    bak_dir = os.path.join(root_dir, "user", "mods_backup")
+    os.makedirs(bak_dir, exist_ok=True)
+    bak_c185 = os.path.join(bak_dir, "chunk185_orig_for_names.bin")
+    if not os.path.exists(bak_c185):
+        with open(cas_path, "rb") as f:
+            f.seek(offset)
+            with open(bak_c185, "wb") as bf:
+                bf.write(f.read(size))
+
+    chunk_bytes = bytearray(decompress_chunk185(cas_path, offset, size))
+    ed: dict = {}
+    if new_fname is not None:
+        ed["fname"] = new_fname
+    if new_lname is not None:
+        ed["lname"] = new_lname
+    if new_headid is not None:
+        ed["headid"] = new_headid
+    if new_headtexture is not None:
+        ed["headtexture"] = new_headtexture
+    if appearance_updates:
+        ed["appearance"] = dict(appearance_updates)
+    if bio_updates:
+        ed["bio"] = dict(bio_updates)
+    if skater_stats:
+        ed["skater_stats"] = dict(skater_stats)
+    if goalie_stats:
+        ed["goalie_stats"] = dict(goalie_stats)
+    if game_ids:
+        ed["game_ids"] = list(game_ids)
+
+    updated = apply_ubpc_edits_to_t3db_buffer(chunk_bytes, {pid: ed})
+    if updated == 0:
+        raise RuntimeError(f"Игрок p{pid} не найден в таблице ubPc/dSvy/mHuy")
+
+    _pack_and_write_chunk185(chunk_bytes, cas_path, cas_idx, offset, size, toc_path, bak_c185)
     return updated
+
+
+def restore_player_stats_from_backup(
+    pid: int,
+    is_goalie: bool,
+    game_ids: list[int],
+    toc_path: str | None = None,
+    root_dir: str = ROOT_DIR,
+) -> dict:
+    """Restore original bio/dSvy/mHuy stats for pid from chunk185_orig_for_names.bin."""
+    from savedata_sync import apply_ubpc_edits_to_t3db_buffer, remove_stats_edit, sync_edits_to_all_saves
+
+    bak_c185 = os.path.join(root_dir, "user", "mods_backup", "chunk185_orig_for_names.bin")
+    if not os.path.exists(bak_c185):
+        raise RuntimeError("Бэкап chunk185_orig_for_names.bin не найден — характеристики ещё не менялись.")
+
+    raw_bak = decompress_chunk185(bak_c185, 0, os.path.getsize(bak_c185))
+    bak_db = parse_chunk185_database(raw_bak)
+    orig_p = next((x for x in bak_db["players"] if x["pid"] == pid), None)
+    if orig_p is None:
+        raise RuntimeError(f"Игрок p{pid} не найден в оригинальном бэкапе Chunk 185.")
+
+    bio_orig = dict(orig_p.get("bio") or {})
+    stats_orig = {k: int(v) for k, v in (orig_p.get("stats") or {}).items() if k != "wBIz"}
+
+    if toc_path is None:
+        toc_path = os.path.join(root_dir, "game-UPDATE", "Patch", "Gen4b", "globals.toc")
+    is_patch, cas_idx, offset, size = resolve_chunk185_location(toc_path)
+    cas_path = resolve_cas_path(is_patch, cas_idx, root_dir=root_dir)
+    chunk_bytes = bytearray(decompress_chunk185(cas_path, offset, size))
+
+    restore_ed: dict = {"bio": bio_orig, "game_ids": list(game_ids or orig_p.get("game_ids") or [])}
+    if stats_orig:
+        restore_ed["goalie_stats" if is_goalie else "skater_stats"] = stats_orig
+
+    apply_ubpc_edits_to_t3db_buffer(chunk_bytes, {pid: restore_ed})
+    _pack_and_write_chunk185(chunk_bytes, cas_path, cas_idx, offset, size, toc_path, bak_c185)
+    remove_stats_edit(pid)
+    sync_edits_to_all_saves({pid: restore_ed}, root_dir=root_dir)
+    return orig_p
 
 
 def update_player_name_in_chunk185(
@@ -1065,8 +1192,8 @@ def save_modified_meta(meta: dict[str, dict]) -> None:
 class HeadshotManagerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("NHL 24 PC — Менеджер модов (Портреты / Геймфейсы / Логотипы / Арена)")
-        self.root.geometry("1420x860")
+        self.root.title("NHL 24 PC — Менеджер модов (Портреты / Геймфейсы / Характеристики / Логотипы / Арена)")
+        self.root.geometry("1440x880")
         self.root.configure(bg="#111622")
 
         self.players: list[dict] = []
@@ -1082,6 +1209,7 @@ class HeadshotManagerApp:
         self.team_options: list[dict] = self.teams_by_league[None]
         self.modified_meta: dict[str, dict] = load_modified_meta()
         self.selected_player: dict | None = None
+        self._pinned_headid: int | None = None
 
         # Interactive Editor State (512x352 target coordinate space)
         self.source_img: Image.Image | None = None
@@ -1149,12 +1277,19 @@ class HeadshotManagerApp:
         from logos_manager import LogosTab
         from arena_manager import ArenaTab
         from gameface_manager import GamefaceTab
+        from stats_manager import StatsTab
         self.gameface_tab = GamefaceTab(self.notebook, on_select_headid=self._jump_to_donor_headid)
         self.logos_tab = LogosTab(self.notebook)
         self.arena_tab = ArenaTab(self.notebook)
+        self.stats_tab = StatsTab(
+            self.notebook,
+            on_jump_to_portrait=self._jump_to_portrait_from_stats,
+            on_player_bio_updated=self._on_stats_updated,
+        )
         self.notebook.add(self.gameface_tab, text="  Геймфейсы (3D-лица)  ")
         self.notebook.add(self.logos_tab, text="  Логотипы клуба  ")
         self.notebook.add(self.arena_tab, text="  Арена (Борта)  ")
+        self.notebook.add(self.stats_tab, text="  Характеристики / Статы  ")
 
         main = tk.Frame(portraits_tab, bg="#111622", padx=14, pady=12)
         main.pack(fill=tk.BOTH, expand=True)
@@ -1253,7 +1388,12 @@ class HeadshotManagerApp:
             name_row, text="Сохранить имя", command=self._save_player_name,
             bg="#2E5984", fg="#FFFFFF", relief=tk.FLAT, padx=10, pady=3, font=("Segoe UI", 9, "bold"), cursor="hand2", state=tk.DISABLED
         )
-        self.btn_save_name.pack(side=tk.LEFT)
+        self.btn_save_name.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_open_stats = tk.Button(
+            name_row, text="Статы / OVR →", command=self._jump_to_stats_from_portrait,
+            bg="#7C3AED", fg="#FFFFFF", relief=tk.FLAT, padx=10, pady=3, font=("Segoe UI", 9, "bold"), cursor="hand2", state=tk.DISABLED
+        )
+        self.btn_open_stats.pack(side=tk.LEFT)
 
         head_row = tk.Frame(right, bg="#161D2E", padx=10, pady=6)
         head_row.pack(fill=tk.X, pady=(0, 6))
@@ -1507,6 +1647,8 @@ class HeadshotManagerApp:
 
         self.status_lbl.config(text=f"Готово: {len(matched)} игроков с 512×352 портретами", fg="#A3BE8C")
         self._apply_filter()
+        if hasattr(self, "stats_tab"):
+            self.stats_tab.set_database(db, self.league_options, self.teams_by_league)
 
     def _apply_filter(self):
         q = self.search_var.get()
@@ -1568,18 +1710,74 @@ class HeadshotManagerApp:
         self.head_prev_canvas.delete("all")
         self.head_prev_canvas.create_image(0, 0, anchor="nw", image=tk_img)
 
-    def _jump_to_donor_headid(self, headid: int):
-        """Switch to Portraits tab, filter generic donors, and pre-select target headid."""
-        self.notebook.select(0)
-        donor_label = "Свободные агенты / Доноры (генерик)"
-        if donor_label in list(self.league_combo["values"]):
-            self.league_var.set(donor_label)
-            self._on_league_changed()
-        prefix = f"{headid} "
-        matched = next((v for v in self.head_combo["values"] if v.startswith(prefix)), None)
-        self.head_var.set(matched if matched else str(headid))
+    def _apply_headid_to_ui(self, headid: int):
+        h_entry = getattr(self, "head_catalog", {}).get(headid)
+        if h_entry:
+            self.head_var.set(
+                f"{headid} ({'генерик' if h_entry['is_generic'] else 'геймфейс'}, {h_entry['sample_name']}, x{h_entry['count']})"
+            )
+        else:
+            prefix = f"{headid} "
+            matched = next((v for v in self.head_combo["values"] if v.startswith(prefix)), None)
+            self.head_var.set(matched if matched else str(headid))
+        hl = getattr(self, "hair_labels", {})
+        if headid < 50000:
+            self.app_vars["RAXG"].set(hl.get(-1, "-1 (геймфейс)"))
+        elif self.app_vars["RAXG"].get().startswith("-1"):
+            self.app_vars["RAXG"].set(hl.get(0, "0"))
         self._update_head_preview(headid)
-        self.status_lbl.config(text=f"Выбран headid={headid} из вкладки «Геймфейсы» — выберите игрока-донора и нажмите «Сохранить голову».", fg="#A3BE8C")
+
+    def _jump_to_stats_from_portrait(self):
+        if not self.selected_player or not hasattr(self, "stats_tab"):
+            return
+        self.notebook.select(self.stats_tab)
+        self.stats_tab.select_player_by_pid(self.selected_player["pid"])
+
+    def _jump_to_portrait_from_stats(self, pid: int):
+        self.notebook.select(0)
+        idx = next((i for i, p in enumerate(self.filtered_players) if p["pid"] == pid), None)
+        if idx is None:
+            self.search_var.set("")
+            self.only_mod_var.set(False)
+            if self.league_options:
+                self.league_combo.current(0)
+                self._update_team_combobox()
+            self._apply_filter()
+            idx = next((i for i, p in enumerate(self.filtered_players) if p["pid"] == pid), None)
+        if idx is not None:
+            self.listbox.selection_clear(0, tk.END)
+            self.listbox.selection_set(idx)
+            self.listbox.see(idx)
+            self._on_select_player()
+        else:
+            messagebox.showinfo("Нет портрета", f"У игрока p{pid} нет портретного слота 512×352 в списке.")
+
+    def _on_stats_updated(self, updated_p: dict):
+        self.status_lbl.config(
+            text=f"Характеристики {updated_p['full_name']} (OVR {updated_p.get('ovr', 0)}) обновлены в базе и сейвах!",
+            fg="#A3BE8C",
+        )
+
+    def _jump_to_donor_headid(self, headid: int):
+        """Switch to Portraits tab, pin target headid across donor selection, and pre-select it."""
+        self.notebook.select(0)
+        self._pinned_headid = int(headid)
+        if self.selected_player is None:
+            donor_label = "Свободные агенты / Доноры (генерик)"
+            if donor_label in list(self.league_combo["values"]):
+                self.league_var.set(donor_label)
+                self._on_league_changed()
+        self._apply_headid_to_ui(self._pinned_headid)
+        if self.selected_player is not None:
+            self.status_lbl.config(
+                text=f"Зафиксирована голова headid={headid} для p{self.selected_player['pid']} — нажмите «Сохранить голову» или выберите другого донора.",
+                fg="#A3BE8C",
+            )
+        else:
+            self.status_lbl.config(
+                text=f"Зафиксирована голова headid={headid} из вкладки «Геймфейсы» — выберите игрока-донора слева и нажмите «Сохранить голову».",
+                fg="#A3BE8C",
+            )
 
     def _update_head_preview(self, headid: int):
         h_entry = getattr(self, "head_catalog", {}).get(headid)
@@ -1608,6 +1806,7 @@ class HeadshotManagerApp:
         self._render_card_preview(self.head_prev_canvas, None, "_head_prev_tk_img", cw=256, ch=220)
 
     def _on_head_combo_changed(self, _event=None):
+        self._pinned_headid = None
         raw = self.head_var.get().strip().split()[0] if self.head_var.get().strip() else ""
         try:
             hid = int(raw)
@@ -1680,6 +1879,8 @@ class HeadshotManagerApp:
         self.fname_var.set(p["fname"])
         self.lname_var.set(p["lname"])
         self.btn_save_name.config(state=tk.NORMAL)
+        if hasattr(self, "btn_open_stats"):
+            self.btn_open_stats.config(state=tk.NORMAL)
         hid = p.get("headid", 0)
         h_entry = getattr(self, "head_catalog", {}).get(hid)
         if h_entry:
@@ -1703,7 +1904,14 @@ class HeadshotManagerApp:
                     var.set(BEARD_STYLE_NAMES.get(v, str(v)))
                 else:
                     var.set(str(v))
-        self._update_head_preview(hid)
+        if self._pinned_headid is not None:
+            self._apply_headid_to_ui(self._pinned_headid)
+            self.status_lbl.config(
+                text=f"Для p{p['pid']} подставлена перенесённая голова headid={self._pinned_headid} — нажмите «Сохранить голову и внешность».",
+                fg="#A3BE8C",
+            )
+        else:
+            self._update_head_preview(hid)
 
         try:
             cur_img = decode_slot_to_image(slot)
@@ -1734,6 +1942,8 @@ class HeadshotManagerApp:
             p["full_name"] = f"{new_fn} {new_ln}".strip()
             self.player_title.config(text=f"{p['full_name']} (p{p['pid']})")
             self._apply_filter()
+            if hasattr(self, "stats_tab"):
+                self.stats_tab._apply_filter()
             sv_note = f", сейвов: {sum(1 for x in sv_rep if x['updated'] > 0)}" if sv_rep else ""
             self.status_lbl.config(text=f"Имя обновлено ({cnt} зап.{sv_note}) для p{p['pid']}!", fg="#A3BE8C")
             messagebox.showinfo("Готово", f"Имя игрока p{p['pid']} обновлено на:\n{p['full_name']}\n\nОбновлено сохранений (Roster/Карьера): {len(sv_rep)}")
@@ -1790,6 +2000,7 @@ class HeadshotManagerApp:
             if "RAXG" in app_updates:
                 self.app_vars["RAXG"].set(getattr(self, "hair_labels", {}).get(app_updates["RAXG"], str(app_updates["RAXG"])))
             self._update_head_preview(new_hid)
+            self._pinned_headid = None
             sv_note = f", сейвов: {sum(1 for x in sv_rep if x['updated'] > 0)}" if sv_rep else ""
             self.status_lbl.config(text=f"Голова {new_hid} и внешность сохранены ({cnt} зап.{sv_note}) для p{p['pid']}!", fg="#A3BE8C")
             messagebox.showinfo(
@@ -1807,7 +2018,7 @@ class HeadshotManagerApp:
 
             edits = load_ubpc_edits()
             if not edits:
-                messagebox.showinfo("Синхронизация", "Пока нет сохранённых правок имён или голов.")
+                messagebox.showinfo("Синхронизация", "Пока нет сохранённых правок имён, внешности или характеристик.")
                 return
             self.status_lbl.config(text="Синхронизация правок во все ростеры и карьеры...", fg="#EBCB8B")
             self.root.update_idletasks()
