@@ -1149,7 +1149,7 @@ class HeadshotManagerApp:
         from logos_manager import LogosTab
         from arena_manager import ArenaTab
         from gameface_manager import GamefaceTab
-        self.gameface_tab = GamefaceTab(self.notebook)
+        self.gameface_tab = GamefaceTab(self.notebook, on_select_headid=self._jump_to_donor_headid)
         self.logos_tab = LogosTab(self.notebook)
         self.arena_tab = ArenaTab(self.notebook)
         self.notebook.add(self.gameface_tab, text="  Геймфейсы (3D-лица)  ")
@@ -1567,6 +1567,19 @@ class HeadshotManagerApp:
         self._head_prev_tk_img = tk_img
         self.head_prev_canvas.delete("all")
         self.head_prev_canvas.create_image(0, 0, anchor="nw", image=tk_img)
+
+    def _jump_to_donor_headid(self, headid: int):
+        """Switch to Portraits tab, filter generic donors, and pre-select target headid."""
+        self.notebook.select(0)
+        donor_label = "Свободные агенты / Доноры (генерик)"
+        if donor_label in list(self.league_combo["values"]):
+            self.league_var.set(donor_label)
+            self._on_league_changed()
+        prefix = f"{headid} "
+        matched = next((v for v in self.head_combo["values"] if v.startswith(prefix)), None)
+        self.head_var.set(matched if matched else str(headid))
+        self._update_head_preview(headid)
+        self.status_lbl.config(text=f"Выбран headid={headid} из вкладки «Геймфейсы» — выберите игрока-донора и нажмите «Сохранить голову».", fg="#A3BE8C")
 
     def _update_head_preview(self, headid: int):
         h_entry = getattr(self, "head_catalog", {}).get(headid)

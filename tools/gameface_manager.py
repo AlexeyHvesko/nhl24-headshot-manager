@@ -239,9 +239,23 @@ def _read_chunk_decompressed(cas_path: str, offset: int, size: int, expected_unc
     return bytes(raw[:expected_unc])
 
 
-def decode_head_uv(slot: dict) -> Image.Image:
+def decode_head_uv(slot: dict, from_backup: bool = False) -> Image.Image:
     """Decode top 1024x1024 BC1 PS4-swizzled head color texture to RGB PIL Image."""
-    raw = _read_chunk_decompressed(slot["cas"], slot["offset"], slot["size"], slot.get("total_unc", 524288))
+    total_unc = slot.get("total_unc", 524288)
+    bak_path = os.path.join(BACKUP_DIR, f"{slot['key']}_orig.bin")
+    if from_backup and os.path.exists(bak_path):
+        with open(bak_path, "rb") as f:
+            buf = f.read()
+        p = 0
+        raw_ba = bytearray()
+        while p < len(buf) and len(raw_ba) < total_unc:
+            u, _fl, co, c16 = struct.unpack(">IBBH", buf[p:p + 8])
+            c = ((co & 0x0F) << 16) | c16
+            raw_ba.extend(oodle_decompress(buf[p + 8:p + 8 + c], u))
+            p += 8 + c
+        raw = bytes(raw_ba[:total_unc])
+    else:
+        raw = _read_chunk_decompressed(slot["cas"], slot["offset"], slot["size"], total_unc)
     lin = pyswizzle.ps4_deswizzle(raw[:524288], (1024, 1024), (4, 4), 8)
     bgra = texture2ddecoder.decode_bc1(lin, 1024, 1024)
     return Image.frombytes("RGBA", (1024, 1024), bgra, "raw", "BGRA").convert("RGB")
@@ -313,10 +327,17 @@ def auto_transfer_face(
     scale_x: float = 1.0,
     scale_y: float = 1.0,
     offset_y: float = 0.0,
+    dst_lm: np.ndarray | None = None,
+    src_lm: np.ndarray | None = None,
 ) -> Image.Image:
     """Warp face from a normal front-facing photo onto NHL 24 1024x1024 head UV texture."""
     dst_u8 = np.array(base_uv_rgb.convert("RGB"), dtype=np.uint8)
     src_u8 = np.array(photo_rgb.convert("RGB"), dtype=np.uint8)
+
+    if src_lm is None:
+        src_lm = _detect_landmarks_rgb(src_u8)
+    if dst_lm is None:
+        dst_lm = _detect_landmarks_rgb(dst_u8)
 
     if brightness != 0.0 or contrast != 1.0 or warmth != 0.0:
         f = src_u8.astype(np.float32)
@@ -324,9 +345,6 @@ def auto_transfer_face(
         f[:, :, 0] += warmth
         f[:, :, 2] -= warmth * 0.7
         src_u8 = np.clip(f, 0, 255).astype(np.uint8)
-
-    dst_lm = _detect_landmarks_rgb(dst_u8)
-    src_lm = _detect_landmarks_rgb(src_u8)
     if src_lm is None:
         raise RuntimeError("Не удалось распознать лицо на фотографии. Выберите чёткое фото анфас.")
     if dst_lm is None:
@@ -519,8 +537,9 @@ def save_modified_gamefaces(meta: dict) -> None:
 class GamefaceTab(tk.Frame):
     """GUI tab for auto-transferring real photos onto generic (60xxx) and licensed (1-to-1) 3D heads."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, on_select_headid=None):
         super().__init__(parent, bg="#111622")
+        self.on_select_headid = on_select_headid
         self.slots: dict[str, dict] = {}
         self.head_owners: dict[int, list[dict]] = {}
         self.slug_to_player: dict[str, dict] = {}
@@ -531,6 +550,9 @@ class GamefaceTab(tk.Frame):
         self.base_uv_img: Image.Image | None = None
         self.photo_img: Image.Image | None = None
         self.result_uv_img: Image.Image | None = None
+        self._dst_lm_cache: np.ndarray | None = None
+        self._src_lm_cache: np.ndarray | None = None
+        self._preview_after_id = None
 
         self._build_ui()
         threading.Thread(target=self._init_scan, daemon=True).start()
@@ -576,11 +598,18 @@ class GamefaceTab(tk.Frame):
                 bg="#171E2E", fg="#E5E9F0", selectcolor="#0F1420", activebackground="#171E2E", activeforeground="#FFFFFF", font=("Segoe UI", 8, "bold")
             ).pack(side=tk.LEFT, padx=(0, 8))
 
-        self.rare_only_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(
-            left, text="Только редкие (<= 10 игроков, все ГФ = 1)", variable=self.rare_only_var, command=self._apply_filter,
-            bg="#171E2E", fg="#E5E9F0", selectcolor="#0F1420", activebackground="#171E2E", activeforeground="#FFFFFF", font=("Segoe UI", 8)
-        ).pack(anchor="w", pady=(0, 6))
+        rare_row = tk.Frame(left, bg="#171E2E")
+        rare_row.pack(fill=tk.X, pady=(0, 6))
+        self.rare_mode_var = tk.StringVar(value="10")
+        for lbl_r, val_r in [("Редкие <=3", "3"), ("<=10", "10"), ("Все", "all")]:
+            tk.Radiobutton(
+                rare_row, text=lbl_r, variable=self.rare_mode_var, value=val_r, command=self._apply_filter,
+                bg="#171E2E", fg="#E5E9F0", selectcolor="#0F1420", activebackground="#171E2E", activeforeground="#FFFFFF", font=("Segoe UI", 8)
+            ).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(
+            rare_row, text="↻ Индекс", command=self._rescan, bg="#253047", fg="#E6EDF7",
+            relief=tk.FLAT, padx=6, pady=2, font=("Segoe UI", 8)
+        ).pack(side=tk.RIGHT)
 
         lb_frame = tk.Frame(left, bg="#0F1420")
         lb_frame.pack(fill=tk.BOTH, expand=True)
@@ -641,14 +670,20 @@ class GamefaceTab(tk.Frame):
             tk.Scale(
                 adj, variable=var, from_=f_v, to=t_v, resolution=res_v, orient=tk.HORIZONTAL, length=130,
                 bg="#111622", fg="#E5E9F0", highlightthickness=0, troughcolor="#0C1018", sliderlength=12,
-                command=lambda _v: self._recompute_preview()
+                command=lambda _v: self._schedule_preview()
             ).grid(row=r_i, column=c_i + 1, sticky="w", padx=(0, 14))
 
+        adj_right = tk.Frame(adj, bg="#111622")
+        adj_right.grid(row=0, column=6, rowspan=2, sticky="w", padx=(6, 0))
         tk.Checkbutton(
-            adj, text="Сохранять веки оригинала (рекомендуется)", variable=self.var_keep_eyes,
-            command=self._recompute_preview, bg="#111622", fg="#A3BE8C", selectcolor="#0C1018",
+            adj_right, text="Сохранять веки оригинала (рек.)", variable=self.var_keep_eyes,
+            command=self._schedule_preview, bg="#111622", fg="#A3BE8C", selectcolor="#0C1018",
             activebackground="#111622", activeforeground="#FFFFFF", font=("Segoe UI", 9, "bold")
-        ).grid(row=0, column=6, rowspan=2, sticky="w", padx=(6, 0))
+        ).pack(anchor="w")
+        tk.Button(
+            adj_right, text="Сбросить ползунки", command=self._reset_sliders, bg="#253047", fg="#E6EDF7",
+            font=("Segoe UI", 8), relief=tk.FLAT, padx=8, pady=3
+        ).pack(anchor="w", pady=(4, 0))
 
         btns = tk.Frame(right, bg="#171E2E")
         btns.pack(anchor="w", pady=(4, 8))
@@ -656,9 +691,11 @@ class GamefaceTab(tk.Frame):
         self.btn_install = tk.Button(btns, text="2. Установить геймфейс в игру", command=self._install, bg="#16A34A", fg="white", font=("Segoe UI", 10, "bold"), relief=tk.FLAT, padx=12, pady=8, state=tk.DISABLED)
         self.btn_install.pack(side=tk.LEFT, padx=(0, 8))
         self.btn_restore = tk.Button(btns, text="Восстановить оригинал", command=self._restore_one, bg="#B91C1C", fg="white", font=("Segoe UI", 10, "bold"), relief=tk.FLAT, padx=12, pady=8, state=tk.DISABLED)
-        self.btn_restore.pack(side=tk.LEFT, padx=(0, 14))
+        self.btn_restore.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_jump_donor = tk.Button(btns, text="К донору в Портретах →", command=self._jump_to_donor, bg="#7C3AED", fg="white", font=("Segoe UI", 9, "bold"), relief=tk.FLAT, padx=10, pady=8, state=tk.DISABLED)
+        self.btn_jump_donor.pack(side=tk.LEFT, padx=(0, 10))
         tk.Button(btns, text="Экспорт PNG", command=self._export_png, bg="#253047", fg="#E6EDF7", font=("Segoe UI", 9), relief=tk.FLAT, padx=10, pady=8).pack(side=tk.LEFT, padx=(0, 6))
-        tk.Button(btns, text="Импорт готового PNG", command=self._import_png, bg="#253047", fg="#E6EDF7", font=("Segoe UI", 9), relief=tk.FLAT, padx=10, pady=8).pack(side=tk.LEFT)
+        tk.Button(btns, text="Импорт PNG", command=self._import_png, bg="#253047", fg="#E6EDF7", font=("Segoe UI", 9), relief=tk.FLAT, padx=10, pady=8).pack(side=tk.LEFT)
 
         self.lbl_status = tk.Label(right, text="Сканирование слотов 3D-голов...", bg="#171E2E", fg="#8FA1BD", font=("Segoe UI", 9))
         self.lbl_status.pack(anchor="w", pady=(4, 0))
@@ -680,9 +717,13 @@ class GamefaceTab(tk.Frame):
             return p["headid"], [p]
         return None, []
 
+    def _rescan(self):
+        self.lbl_status.config(text="Пересканирование 3D-голов...")
+        threading.Thread(target=lambda: self._init_scan(True), daemon=True).start()
+
     def _apply_filter(self):
         q = self.search_var.get().strip().lower()
-        rare_only = self.rare_only_var.get()
+        rare_mode = self.rare_mode_var.get()
         kind_f = self.kind_var.get()
         self.listbox.delete(0, tk.END)
 
@@ -692,7 +733,9 @@ class GamefaceTab(tk.Frame):
                 continue
             hid, owners = self._slot_owners(sl)
             cnt = len(owners)
-            if rare_only and cnt > 10:
+            if rare_mode == "3" and cnt > 3:
+                continue
+            if rare_mode == "10" and cnt > 10:
                 continue
             sample = owners[0]["full_name"] if owners else (sl.get("slug") or "—")
             if q and q not in key.lower() and (hid is None or q not in str(hid)) and not any(q in o["full_name"].lower() for o in owners):
@@ -748,9 +791,12 @@ class GamefaceTab(tk.Frame):
 
         has_bak = os.path.exists(os.path.join(BACKUP_DIR, f"{key}_orig.bin"))
         self.btn_restore.config(state=tk.NORMAL if (key in self.modified_meta or has_bak) else tk.DISABLED)
+        self.btn_jump_donor.config(state=tk.NORMAL if (self.on_select_headid and hid is not None) else tk.DISABLED)
         try:
-            self.base_uv_img = decode_head_uv(slot)
-            self._show_canvas(self.cur_canvas, self.base_uv_img, "_cur_tk")
+            cur_uv = decode_head_uv(slot, from_backup=False)
+            self._show_canvas(self.cur_canvas, cur_uv, "_cur_tk")
+            self.base_uv_img = decode_head_uv(slot, from_backup=True) if has_bak else cur_uv
+            self._dst_lm_cache = None
             if self.photo_img is not None:
                 self._recompute_preview()
             elif self.result_uv_img is not None:
@@ -763,13 +809,44 @@ class GamefaceTab(tk.Frame):
         if not p:
             return
         self.photo_img = Image.open(p).convert("RGB")
+        self._src_lm_cache = None
         self._show_canvas(self.photo_canvas, self.photo_img, "_photo_tk")
         self._recompute_preview()
 
+    def _schedule_preview(self):
+        if self._preview_after_id is not None:
+            try:
+                self.after_cancel(self._preview_after_id)
+            except Exception:
+                pass
+        self._preview_after_id = self.after(60, self._recompute_preview)
+
+    def _reset_sliders(self):
+        self.var_bright.set(0.0)
+        self.var_contrast.set(1.0)
+        self.var_warmth.set(0.0)
+        self.var_blend.set(0.92)
+        self.var_scale.set(1.0)
+        self.var_offset_y.set(0.0)
+        self.var_keep_eyes.set(True)
+        self._recompute_preview()
+
+    def _jump_to_donor(self):
+        if not self.selected_key or not self.on_select_headid:
+            return
+        hid, _owners = self._slot_owners(self.slots[self.selected_key])
+        if hid is not None:
+            self.on_select_headid(hid)
+
     def _recompute_preview(self):
+        self._preview_after_id = None
         if self.base_uv_img is None or self.photo_img is None:
             return
         try:
+            if self._dst_lm_cache is None:
+                self._dst_lm_cache = _detect_landmarks_rgb(np.array(self.base_uv_img.convert("RGB"), dtype=np.uint8))
+            if self._src_lm_cache is None:
+                self._src_lm_cache = _detect_landmarks_rgb(np.array(self.photo_img.convert("RGB"), dtype=np.uint8))
             self.result_uv_img = auto_transfer_face(
                 self.base_uv_img,
                 self.photo_img,
@@ -781,6 +858,8 @@ class GamefaceTab(tk.Frame):
                 scale_x=self.var_scale.get(),
                 scale_y=self.var_scale.get(),
                 offset_y=self.var_offset_y.get(),
+                dst_lm=self._dst_lm_cache,
+                src_lm=self._src_lm_cache,
             )
             self._show_canvas(self.res_canvas, self.result_uv_img, "_res_tk")
             self.btn_install.config(state=tk.NORMAL if self.selected_key is not None else tk.DISABLED)
