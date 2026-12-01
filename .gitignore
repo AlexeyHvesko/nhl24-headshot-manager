@@ -30,8 +30,14 @@ tools/test_xor_*.png
 tools/test_macro*.png
 tools/test_morton.png
 
-# === Кэш-файлы ===
+# === Кэш-файлы и загружаемые модели/утилиты ===
 tools/portrait_index_cache.json
+tools/appearance_icons_cache.json
+tools/arena_dashers_cache.json
+tools/gamefaces_index_cache.json
+tools/logos_index_cache.json
+tools/face_landmarker.task
+tools/texconv.exe
 
 # === Декомпрессированные чанки (генерируются автоматически) ===
 tools/chunk185_decomp.bin

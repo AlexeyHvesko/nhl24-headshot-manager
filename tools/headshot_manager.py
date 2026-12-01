@@ -22,8 +22,128 @@ from bc3_encoder import encode_image_to_bc3
 
 OODLE_PATH = os.path.join(TOOLS_DIR, "oo2core_9_win64.dll")
 CACHE_PATH = os.path.join(TOOLS_DIR, "portrait_index_cache.json")
+APPEARANCE_CACHE_PATH = os.path.join(TOOLS_DIR, "appearance_icons_cache.json")
 BACKUP_DIR = os.path.join(ROOT_DIR, "user", "mods_backup", "headshot_manager")
 LEGACY_MATT_BAK = os.path.join(ROOT_DIR, "user", "mods_backup", "headshot", "p25291_orig_block.bin")
+
+HAIR_COLOR_NAMES = {
+    0: "0 (Чёрный)",
+    1: "1 (Тёмно-каштан.)",
+    2: "2 (Каштановый)",
+    3: "3 (Русый)",
+    4: "4 (Средне-каштан.)",
+    5: "5 (Светлый блонд)",
+    6: "6 (Медно-каштан.)",
+    7: "7 (Светло-седой)",
+    8: "8 (Рыжий)",
+    9: "9 (Пепельный блонд)",
+    10: "10 (Тёмно-русый)",
+    11: "11 (Золотистый блонд)",
+    12: "12 (Седой)",
+    13: "13 (Светло-каштан.)",
+}
+
+EYE_COLOR_NAMES = {
+    0: "0 (Сине-серый)",
+    1: "1 (Голубой/Серый)",
+    2: "2 (Тёмно-карий)",
+    3: "3 (Карий)",
+    4: "4 (Ореховый)",
+    5: "5 (Зелёно-карий)",
+    6: "6 (Янтарно-зелёный)",
+}
+
+BEARD_STYLE_NAMES = {
+    0: "0 (Нет бороды)",
+    1: "1 (Лёгкая щетина)",
+    2: "2 (Густая щетина)",
+    3: "3 (Короткая борода)",
+    4: "4 (Средняя борода)",
+    5: "5 (Пышная борода)",
+    6: "6 (Усы)",
+    9: "9 (Эспаньолка)",
+    10: "10 (Бакенбарды)",
+    11: "11 (Шкиперская)",
+}
+
+HAIR_STYLE_NAMES = {
+    -1: "-1 (Геймфейс)",
+    0: "0 (Средняя вверх)",
+    1: "1 (Средняя волнистая)",
+    2: "2 (Длинные кудри маллет)",
+    3: "3 (Выбритые виски)",
+    4: "4 (Пышные кудри)",
+    5: "5 (Средняя на пробор)",
+    6: "6 (Длинная прямая пробор)",
+    7: "7 (Средняя рваная чёлка)",
+    8: "8 (Средняя пышная)",
+    9: "9 (Короткая с чёлкой)",
+    10: "10 (Короткая пробор)",
+    11: "11 (Короткая боковая чёлка)",
+    12: "12 (Средняя небрежная)",
+    13: "13 (Средняя с чёлкой)",
+    14: "14 (Короткий ёжик)",
+    15: "15 (Виски полосы+хвост)",
+    16: "16 (Короткие кудри торчком)",
+    17: "17 (Короткая под машинку)",
+    18: "18 (Полосы на висках)",
+    19: "19 (Короткая аккуратная)",
+    20: "20 (Средняя волнистая вверх)",
+    21: "21 (Длинная прямая)",
+    22: "22 (Зачёс с пробором)",
+    23: "23 (Короткий бокс)",
+    24: "24 (Высокий ёжик)",
+    25: "25 (Длинная с хвостом)",
+    26: "26 (Короткая с залысинами)",
+    27: "27 (Короткая чёлка вверх)",
+    28: "28 (Короткий полубокс)",
+    29: "29 (Высокий лоб / редкие)",
+    30: "30 (С залысинами)",
+    31: "31 (Средние кудри)",
+    32: "32 (Ирокез-ёжик)",
+    33: "33 (Кудрявая с чёлкой)",
+    34: "34 (Длинная косая чёлка)",
+    35: "35 (Ирокез выбритые виски)",
+    36: "36 (Короткая вперёд)",
+    37: "37 (Короткая классика)",
+    38: "38 (Средняя густая чёлка)",
+    39: "39 (Короткая с чубом)",
+    40: "40 (Очень короткая 3мм)",
+    41: "41 (Дреды/косички)",
+    42: "42 (Зачёс назад)",
+    43: "43 (Маллет средний)",
+    44: "44 (Короткая обычная)",
+    45: "45 (Длинные пышные кудри)",
+    46: "46 (Длинная до плеч)",
+    47: "47 (Короткая канадка)",
+    48: "48 (Маллет рваный)",
+    49: "49 (Длинная зачёс назад)",
+    50: "50 (Хвост с объёмом)",
+    51: "51 (Пучок зачёс назад)",
+    52: "52 (Кудрявый маллет)",
+    53: "53 (Андеркат с пробором)",
+    54: "54 (Торчащий ёжик)",
+    55: "55 (Средняя с хвостиком)",
+    56: "56 (Короткое афро/кудри)",
+    57: "57 (Лысый)",
+    58: "58 (Под 1мм / бритая)",
+    59: "59 (Редкие с лысиной)",
+    60: "60 (Залысины короткая)",
+    61: "61 (Короткая на бок)",
+    1000: "1000 (Жен. зачёс + хвост)",
+    1001: "1001 (Жен. высокий хвост)",
+    1002: "1002 (Жен. хвост спереди)",
+    1003: "1003 (Жен. пучок наверху)",
+    1004: "1004 (Жен. короткая волна)",
+    1005: "1005 (Жен. средняя на бок)",
+    1006: "1006 (Жен. длинная прямая)",
+    1007: "1007 (Жен. длинный хвост)",
+    1008: "1008 (Жен. зачёс с хвостом)",
+    1009: "1009 (Жен. дреды до плеч)",
+    1010: "1010 (Жен. пучок сзади)",
+    1011: "1011 (Жен. длинная рваная)",
+    1012: "1012 (Жен. гладкий хвост)",
+}
 
 oo = ctypes.CDLL(OODLE_PATH)
 oo.OodleLZ_Decompress.restype = ctypes.c_int64
@@ -321,7 +441,10 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
     eglu_rows = _read_t3db_table(db, tbl_offsets, rangelow_map, "eGlu", {"XSWT", "dXSB", "toWX", "hSZj", "sVRt"})
     ubpc_rows = _read_t3db_table(
         db, tbl_offsets, rangelow_map, "ubPc",
-        {"lOnr", "wBIz", "HdeP", "QbMR", "MFzJ", "dXSB", "SvcL", "kKYN"}
+        {
+            "lOnr", "wBIz", "HdeP", "QbMR", "MFzJ", "dXSB", "SvcL", "kKYN", "pPaD", "CbNl",
+            "KTDQ", "Zufj", "YQMS", "YVhA", "RAXG", "uGEA", "Upwy", "oUIh", "qgwv", "NDxv", "Uyza",
+        }
     )
 
     leagues: dict[int, dict] = {}
@@ -408,6 +531,22 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
                 "lname": lname,
                 "bplace": bplace,
                 "full_name": f"{fname} {lname}".strip(),
+                "headid": r["pPaD"],
+                "headtexture": r["CbNl"],
+                "is_generic": r["pPaD"] >= 50000,
+                "appearance": {
+                    "KTDQ": r["KTDQ"],
+                    "Zufj": r["Zufj"],
+                    "YQMS": r["YQMS"],
+                    "YVhA": r["YVhA"],
+                    "RAXG": r["RAXG"],
+                    "uGEA": r["uGEA"],
+                    "Upwy": r["Upwy"],
+                    "oUIh": r["oUIh"],
+                    "qgwv": r["qgwv"],
+                    "NDxv": r["NDxv"],
+                    "Uyza": r["Uyza"],
+                },
                 "team_ids": set(tids),
                 "league_ids": set(lids),
             }
@@ -434,8 +573,32 @@ def parse_chunk185_database(chunk_bytes: bytes) -> dict:
 
     players.sort(key=lambda x: (x["lname"].lower(), x["fname"].lower(), x["pid"]))
 
+    head_samples: dict[int, dict] = {}
+    for p in players:
+        hid = p["headid"]
+        htex = p["headtexture"]
+        if hid not in head_samples:
+            head_samples[hid] = {
+                "headid": hid,
+                "headtexture": htex,
+                "is_generic": p["is_generic"],
+                "sample_name": p["full_name"],
+                "sample_pid": p["pid"],
+                "sample_pids": [p["pid"]],
+                "count": 1,
+            }
+        else:
+            head_samples[hid]["count"] += 1
+            if len(head_samples[hid]["sample_pids"]) < 8:
+                head_samples[hid]["sample_pids"].append(p["pid"])
+    head_catalog = sorted(
+        head_samples.values(),
+        key=lambda x: (0 if x["is_generic"] else 1, x["headid"]),
+    )
+
     return {
         "players": players,
+        "head_catalog": head_catalog,
         "teams": teams,
         "leagues": leagues,
         "roster_links": roster_links,
@@ -480,6 +643,123 @@ def load_roster_database(toc_path: str | None = None, root_dir: str = ROOT_DIR) 
 def load_ubpc_players() -> list[dict]:
     """Load player list from active Chunk 185 (backward-compatible wrapper)."""
     return load_roster_database()["players"]
+
+
+def _t3db_mpeg2_crc32(data: bytes) -> int:
+    """Compute EA T3DB table CRC32 (IEEE normal 0x04C11DB7, init=0xFFFFFFFF, xorout=0)."""
+    tbl = getattr(_t3db_mpeg2_crc32, "_tbl", None)
+    if tbl is None:
+        tbl = []
+        for i in range(256):
+            c = i << 24
+            for _ in range(8):
+                c = ((c << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if (c & 0x80000000) else ((c << 1) & 0xFFFFFFFF)
+            tbl.append(c)
+        _t3db_mpeg2_crc32._tbl = tbl
+    c = 0xFFFFFFFF
+    for b in data:
+        c = ((c << 8) ^ tbl[((c >> 24) ^ b) & 0xFF]) & 0xFFFFFFFF
+    return c
+
+
+def update_player_ubpc_in_chunk185(
+    pid: int,
+    new_fname: str | None = None,
+    new_lname: str | None = None,
+    new_headid: int | None = None,
+    new_headtexture: int | None = None,
+    appearance_updates: dict[str, int] | None = None,
+    toc_path: str | None = None,
+    root_dir: str = ROOT_DIR,
+) -> int:
+    """Update HdeP/QbMR/pPaD/CbNl/appearance for all ubPc records matching pid, with T3DB CRC32 and TOC sync."""
+    from savedata_sync import apply_ubpc_edits_to_t3db_buffer
+
+    if toc_path is None:
+        toc_path = os.path.join(root_dir, "game-UPDATE", "Patch", "Gen4b", "globals.toc")
+    is_patch, cas_idx, offset, size = resolve_chunk185_location(toc_path)
+    cas_path = resolve_cas_path(is_patch, cas_idx, root_dir=root_dir)
+
+    bak_dir = os.path.join(root_dir, "user", "mods_backup")
+    os.makedirs(bak_dir, exist_ok=True)
+    bak_c185 = os.path.join(bak_dir, "chunk185_orig_for_names.bin")
+    if not os.path.exists(bak_c185):
+        with open(cas_path, "rb") as f:
+            f.seek(offset)
+            with open(bak_c185, "wb") as bf:
+                bf.write(f.read(size))
+
+    chunk_bytes = bytearray(decompress_chunk185(cas_path, offset, size))
+    ed: dict = {}
+    if new_fname is not None:
+        ed["fname"] = new_fname
+    if new_lname is not None:
+        ed["lname"] = new_lname
+    if new_headid is not None:
+        ed["headid"] = new_headid
+    if new_headtexture is not None:
+        ed["headtexture"] = new_headtexture
+    if appearance_updates:
+        ed["appearance"] = dict(appearance_updates)
+
+    updated = apply_ubpc_edits_to_t3db_buffer(chunk_bytes, {pid: ed})
+    if updated == 0:
+        raise RuntimeError(f"Игрок p{pid} не найден в таблице ubPc")
+
+    cas_tail_space = os.path.getsize(cas_path) - offset
+    max_slot = max(size, os.path.getsize(bak_c185) if os.path.exists(bak_c185) else size)
+    if cas_idx >= 2 and cas_tail_space >= size:
+        max_slot = cas_tail_space
+
+    packed = None
+    best_len = None
+    for lvl in (7, 8, 9):
+        cur = bytearray()
+        for p in range(0, len(chunk_bytes), 262144):
+            part = bytes(chunk_bytes[p:p + 262144])
+            comp = oodle_compress_kraken(part, lvl)
+            codec_byte = 0x70 | ((len(comp) >> 16) & 0x0F)
+            c16 = len(comp) & 0xFFFF
+            cur.extend(struct.pack(">IBBH", len(part), 0x11, codec_byte, c16))
+            cur.extend(comp)
+        if best_len is None or len(cur) < best_len:
+            best_len = len(cur)
+        if len(cur) <= max_slot:
+            packed = bytes(cur)
+            break
+
+    if packed is None:
+        raise RuntimeError(f"Сжатый Chunk 185 ({best_len} Б) превышает лимит слота ({max_slot} Б)")
+
+    with open(cas_path, "r+b") as f:
+        f.seek(offset)
+        f.write(packed.ljust(max_slot, b"\x00"))
+        f.flush()
+
+    if len(packed) != size:
+        with open(toc_path, "rb") as f:
+            toc_data = bytearray(f.read())
+        old_b = struct.pack(">II", offset, size)
+        new_b = struct.pack(">II", offset, len(packed))
+        toc_data = toc_data.replace(old_b, new_b)
+        with open(toc_path, "wb") as f:
+            f.write(bytes(toc_data))
+            f.flush()
+
+    return updated
+
+
+def update_player_name_in_chunk185(
+    pid: int,
+    new_fname: str,
+    new_lname: str,
+    toc_path: str | None = None,
+    root_dir: str = ROOT_DIR,
+) -> int:
+    """Backward-compatible wrapper to update player first/last name in ubPc."""
+    return update_player_ubpc_in_chunk185(
+        pid=pid, new_fname=new_fname, new_lname=new_lname, toc_path=toc_path, root_dir=root_dir
+    )
 
 
 def get_teams_for_league(
@@ -531,7 +811,10 @@ def build_filter_options(
         key=lambda lid: (leagues[lid].get("orderid", 999), leagues[lid]["name"].lower(), lid),
     )
 
-    league_options: list[dict] = [{"league_id": None, "name": "Все", "label": "Все", "orderid": -1}]
+    league_options: list[dict] = [
+        {"league_id": None, "name": "Все", "label": "Все", "orderid": -1},
+        {"league_id": -1, "name": "Свободные агенты / Доноры (генерик)", "label": "Свободные агенты / Доноры (генерик)", "orderid": -2},
+    ]
     for lid in sorted_lids:
         lg = leagues[lid]
         league_options.append({
@@ -568,7 +851,10 @@ def filter_players(
         is_mod = str(p["pid"]) in modified_meta
         if only_modified and not is_mod:
             continue
-        if league_id is not None and league_id not in p.get("league_ids", ()):
+        if league_id == -1:
+            if p.get("team_ids") or not p.get("is_generic", True):
+                continue
+        elif league_id is not None and league_id not in p.get("league_ids", ()):
             continue
         if team_id is not None and team_id not in p.get("team_ids", ()):
             continue
@@ -658,6 +944,94 @@ def decode_slot_to_image(slot: dict) -> Image.Image:
     return decode_bc3_linear(lin, 512, 352)
 
 
+def scan_appearance_icons(force_refresh: bool = False) -> dict[str, dict[str, dict]]:
+    """Index 164x164 / 168x168 in-game creationzone appearance icons from cas_02.cas."""
+    if not force_refresh and os.path.exists(APPEARANCE_CACHE_PATH):
+        try:
+            with open(APPEARANCE_CACHE_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if len(data.get("hairstyle", {})) >= 20 and len(data.get("heads", {})) >= 100:
+                return data
+        except Exception:
+            pass
+
+    icons: dict[str, dict[str, dict]] = {}
+    pat = re.compile(
+        rb"ui/textures/common/creationzone/appearance/"
+        rb"(heads|hairstyle|haircolor|eyecolour|eyebrowstyle|beardstyle|beardcolour)/"
+        rb"([a-z0-9_]+)\x00"
+    )
+    roots = [
+        os.path.join(ROOT_DIR, "game-UPDATE", "Patch", "Gen4b", "superbundlelayout", "nhl_installpackage_02"),
+        os.path.join(ROOT_DIR, "game", "Data", "Gen4b", "superbundlelayout", "nhl_installpackage_02"),
+    ]
+    for root in roots:
+        if not os.path.exists(root):
+            continue
+        for fn in sorted(os.listdir(root)):
+            if not fn.endswith(".cas"):
+                continue
+            fp = os.path.join(root, fn)
+            with open(fp, "rb") as f:
+                buf = f.read()
+            for m in pat.finditer(buf):
+                cat = m.group(1).decode("ascii")
+                raw_key = m.group(2).decode("ascii")
+                if "_launch_" in raw_key or "_brt" in raw_key:
+                    continue
+                # Extract trailing numeric ID (e.g. "head60081" -> "60081", "17" -> "17")
+                num_m = re.search(r"(\d+)$", raw_key)
+                if not num_m:
+                    continue
+                key_id = num_m.group(1)
+                if key_id in icons.get(cat, {}):
+                    continue
+                win = buf[m.start():m.start() + 2048]
+                idx, w, h = 0, 0, 0
+                while True:
+                    k = win.find(b"\x8c\x06", idx)
+                    if k == -1:
+                        break
+                    idx = k + 2
+                    if k >= 8:
+                        u, _fl, co, c16 = struct.unpack(">IBBH", win[k - 8:k])
+                        c = ((co & 0x0F) << 16) | c16
+                        if (co & 0xF0) == 0x70 and c > 10:
+                            if u == 132:
+                                try:
+                                    h132 = oodle_decompress(buf[m.start() + k:m.start() + k + c], 132)
+                                    w, h = struct.unpack("<HH", h132[22:26])
+                                except Exception:
+                                    w, h = 0, 0
+                            elif u > 1000 and w > 0:
+                                icons.setdefault(cat, {})[key_id] = {
+                                    "cas": fp,
+                                    "offset": m.start() + k - 8,
+                                    "size": 8 + c,
+                                    "w": w,
+                                    "h": h,
+                                    "unc": u,
+                                }
+                                break
+
+    with open(APPEARANCE_CACHE_PATH, "w", encoding="utf-8") as f:
+        json.dump(icons, f, indent=2)
+    return icons
+
+
+def decode_appearance_icon(icon_info: dict) -> Image.Image:
+    with open(icon_info["cas"], "rb") as f:
+        f.seek(icon_info["offset"])
+        blk = f.read(icon_info["size"])
+    unc, _fl, codec, c16 = struct.unpack(">IBBH", blk[:8])
+    comp = ((codec & 0x0F) << 16) | c16
+    raw = oodle_decompress(blk[8:8 + comp], unc)
+    w, h = icon_info["w"], icon_info["h"]
+    swz = (192, 192) if unc == 36864 else (((w + 63) // 64) * 64, ((h + 63) // 64) * 64)
+    lin = pyswizzle.ps4_deswizzle(raw, swz, (4, 4), 16)
+    return decode_bc3_linear(lin, swz[0], swz[1]).crop((0, 0, w, h))
+
+
 def get_backup_path(pid: int) -> str:
     os.makedirs(BACKUP_DIR, exist_ok=True)
     p = os.path.join(BACKUP_DIR, f"p{pid}_orig.bin")
@@ -691,8 +1065,8 @@ def save_modified_meta(meta: dict[str, dict]) -> None:
 class HeadshotManagerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("NHL 24 PC — Менеджер модов (Портреты / Логотипы / Арена)")
-        self.root.geometry("1260x780")
+        self.root.title("NHL 24 PC — Менеджер модов (Портреты / Геймфейсы / Логотипы / Арена)")
+        self.root.geometry("1420x860")
         self.root.configure(bg="#111622")
 
         self.players: list[dict] = []
@@ -774,8 +1148,11 @@ class HeadshotManagerApp:
 
         from logos_manager import LogosTab
         from arena_manager import ArenaTab
+        from gameface_manager import GamefaceTab
+        self.gameface_tab = GamefaceTab(self.notebook)
         self.logos_tab = LogosTab(self.notebook)
         self.arena_tab = ArenaTab(self.notebook)
+        self.notebook.add(self.gameface_tab, text="  Геймфейсы (3D-лица)  ")
         self.notebook.add(self.logos_tab, text="  Логотипы клуба  ")
         self.notebook.add(self.arena_tab, text="  Арена (Борта)  ")
 
@@ -862,7 +1239,67 @@ class HeadshotManagerApp:
         self.player_title = tk.Label(right, text="Выберите игрока из списка слева", bg="#111622", fg="#FFFFFF", font=("Segoe UI", 15, "bold"))
         self.player_title.pack(anchor="w")
         self.player_sub = tk.Label(right, text="Загрузите PNG: перетаскивайте мышью (Drag) и масштабируйте колёсиком (Zoom)", bg="#111622", fg="#8F9BB3", font=("Segoe UI", 10))
-        self.player_sub.pack(anchor="w", pady=(2, 10))
+        self.player_sub.pack(anchor="w", pady=(2, 8))
+
+        name_row = tk.Frame(right, bg="#161D2E", padx=10, pady=6)
+        name_row.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(name_row, text="Имя:", bg="#161D2E", fg="#C8D3E6", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        self.fname_var = tk.StringVar()
+        tk.Entry(name_row, textvariable=self.fname_var, width=18, bg="#0D111A", fg="#FFFFFF", insertbackground="#FFFFFF", relief=tk.FLAT, font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 12), ipady=3)
+        tk.Label(name_row, text="Фамилия:", bg="#161D2E", fg="#C8D3E6", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        self.lname_var = tk.StringVar()
+        tk.Entry(name_row, textvariable=self.lname_var, width=20, bg="#0D111A", fg="#FFFFFF", insertbackground="#FFFFFF", relief=tk.FLAT, font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(0, 12), ipady=3)
+        self.btn_save_name = tk.Button(
+            name_row, text="Сохранить имя", command=self._save_player_name,
+            bg="#2E5984", fg="#FFFFFF", relief=tk.FLAT, padx=10, pady=3, font=("Segoe UI", 9, "bold"), cursor="hand2", state=tk.DISABLED
+        )
+        self.btn_save_name.pack(side=tk.LEFT)
+
+        head_row = tk.Frame(right, bg="#161D2E", padx=10, pady=6)
+        head_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(head_row, text="3D-голова (headid):", bg="#161D2E", fg="#C8D3E6", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
+        self.head_var = tk.StringVar()
+        self.head_combo = ttk.Combobox(
+            head_row, textvariable=self.head_var, values=[], width=44, style="Dark.TCombobox", font=("Segoe UI", 9)
+        )
+        self.head_combo.pack(side=tk.LEFT, padx=(0, 12))
+        self.head_combo.bind("<<ComboboxSelected>>", self._on_head_combo_changed)
+        self.head_combo.bind("<Return>", self._on_head_combo_changed)
+        self.btn_save_head = tk.Button(
+            head_row, text="Сохранить голову и внешность", command=self._save_player_head,
+            bg="#2E5984", fg="#FFFFFF", relief=tk.FLAT, padx=10, pady=3, font=("Segoe UI", 9, "bold"), cursor="hand2", state=tk.DISABLED
+        )
+        self.btn_save_head.pack(side=tk.LEFT)
+
+        app_frame = tk.Frame(right, bg="#161D2E", padx=10, pady=6)
+        app_frame.pack(fill=tk.X, pady=(0, 8))
+        self.app_vars: dict[str, tk.StringVar] = {}
+        self.app_combos: dict[str, ttk.Combobox] = {}
+        app_specs = [
+            ("KTDQ", "Кожа:", [str(i) for i in range(1, 11)], 0, 0, 5),
+            ("Zufj", "Глаза:", [EYE_COLOR_NAMES[i] for i in range(0, 7)], 0, 2, 16),
+            ("RAXG", "Волосы:", [HAIR_STYLE_NAMES[-1]], 0, 4, 22),
+            ("uGEA", "Цвет волос:", [HAIR_COLOR_NAMES[i] for i in range(0, 14)], 0, 6, 18),
+            ("YQMS", "Брови:", [str(i) for i in range(0, 9)] + [str(i) for i in range(100, 104)], 1, 0, 5),
+            ("YVhA", "Цвет бровей:", [HAIR_COLOR_NAMES[i] for i in range(0, 14)], 1, 2, 16),
+            ("Upwy", "Борода:", [BEARD_STYLE_NAMES[i] for i in (0, 1, 2, 3, 4, 5, 6, 9, 10, 11)], 1, 4, 18),
+            ("oUIh", "Цвет бороды:", [HAIR_COLOR_NAMES[i] for i in range(0, 14)], 1, 6, 18),
+            ("qgwv", "Длина:", [str(i) for i in range(0, 5)], 1, 8, 4),
+        ]
+        for key, lbl_txt, vals, r_idx, c_idx, w_ch in app_specs:
+            tk.Label(app_frame, text=lbl_txt, bg="#161D2E", fg="#C8D3E6", font=("Segoe UI", 8, "bold")).grid(
+                row=r_idx, column=c_idx, sticky="w", padx=(0, 4), pady=2
+            )
+            var = tk.StringVar()
+            cb = ttk.Combobox(
+                app_frame, textvariable=var, values=vals, width=w_ch,
+                state="readonly", style="Dark.TCombobox", font=("Segoe UI", 8)
+            )
+            cb.grid(row=r_idx, column=c_idx + 1, sticky="w", padx=(0, 10), pady=2)
+            if key in ("RAXG", "uGEA", "Zufj", "YQMS", "YVhA", "Upwy", "oUIh"):
+                cb.bind("<<ComboboxSelected>>", lambda _e, k=key: self._on_app_combo_changed(k))
+            self.app_vars[key] = var
+            self.app_combos[key] = cb
 
         previews = tk.Frame(right, bg="#111622")
         previews.pack(fill=tk.X, pady=4)
@@ -876,10 +1313,18 @@ class HeadshotManagerApp:
 
         # Interactive Editor Canvas (320x220 preview for 512x352 target)
         edit_box = tk.Frame(previews, bg="#161D2E", padx=8, pady=8)
-        edit_box.pack(side=tk.LEFT)
+        edit_box.pack(side=tk.LEFT, padx=(0, 10))
         tk.Label(edit_box, text="Интерактивный редактор фрейма (Drag & Zoom)", bg="#161D2E", fg="#A3BE8C", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 4))
         self.edit_canvas = tk.Canvas(edit_box, width=320, height=220, bg="#0D111A", highlightthickness=0, cursor="fleur")
         self.edit_canvas.pack()
+
+        # Selected 3D head preview (sample player's portrait)
+        head_box = tk.Frame(previews, bg="#161D2E", padx=8, pady=8)
+        head_box.pack(side=tk.LEFT)
+        self.head_prev_lbl = tk.Label(head_box, text="Превью выбранной головы", bg="#161D2E", fg="#88C0D0", font=("Segoe UI", 9, "bold"))
+        self.head_prev_lbl.pack(anchor="w", pady=(0, 4))
+        self.head_prev_canvas = tk.Canvas(head_box, width=256, height=220, bg="#0D111A", highlightthickness=0)
+        self.head_prev_canvas.pack()
 
         # Bind mouse events for drag and zoom
         self.edit_canvas.bind("<ButtonPress-1>", self._on_mouse_down)
@@ -932,6 +1377,12 @@ class HeadshotManagerApp:
         )
         self.btn_restore_all.pack(side=tk.RIGHT)
 
+        self.btn_sync_saves = tk.Button(
+            btns, text="Синхронизировать в сейвы", command=self._sync_all_saves,
+            bg="#4C566A", fg="#FFFFFF", relief=tk.FLAT, padx=12, pady=8, font=("Segoe UI", 10, "bold"), cursor="hand2"
+        )
+        self.btn_sync_saves.pack(side=tk.RIGHT, padx=(0, 8))
+
         note = tk.Label(
             right,
             text="Управление во фрейме: Зажмите ЛКМ и двигайте фото в любую сторону. Колёсико мыши — масштаб (Zoom).\n"
@@ -951,6 +1402,7 @@ class HeadshotManagerApp:
                 db = load_roster_database()
                 players = db["players"]
                 portraits = scan_portrait_slots(force_refresh=force_refresh)
+                app_icons = scan_appearance_icons(force_refresh=force_refresh)
                 matched = [p for p in players if p["pid"] in portraits]
                 if 25291 in portraits and "25291" not in self.modified_meta:
                     bak = get_backup_path(25291)
@@ -961,7 +1413,7 @@ class HeadshotManagerApp:
                         if cur_sha != bak_sha:
                             self.modified_meta["25291"] = {"name": "Matt Murray", "sha1": cur_sha}
                             save_modified_meta(self.modified_meta)
-                self.root.after(0, lambda: self._on_data_loaded(db, portraits, matched))
+                self.root.after(0, lambda: self._on_data_loaded(db, portraits, matched, app_icons))
             except Exception as e:
                 self.root.after(0, lambda: self.status_lbl.config(text=f"Ошибка: {e}", fg="#BF616A"))
 
@@ -998,7 +1450,7 @@ class HeadshotManagerApp:
         self._update_team_combobox(preserve_team_id=None)
         self._apply_filter()
 
-    def _on_data_loaded(self, db: dict, portraits: dict[int, dict], matched: list[dict]):
+    def _on_data_loaded(self, db: dict, portraits: dict[int, dict], matched: list[dict], app_icons: dict | None = None):
         prev_league_id = self._get_selected_league_id()
         prev_team_id = self._get_selected_team_id()
 
@@ -1006,7 +1458,39 @@ class HeadshotManagerApp:
         self.leagues = db["leagues"]
         self.teams = db["teams"]
         self.portraits = portraits
+        self.appearance_icons = app_icons or {}
         self.matched_players = matched
+        self.players_by_pid = {p["pid"]: p for p in self.players}
+        self.head_catalog = {h["headid"]: h for h in db.get("head_catalog", [])}
+        for h in self.head_catalog.values():
+            best_pid = next((sp for sp in h.get("sample_pids", []) if sp in portraits and str(sp) not in self.modified_meta), None)
+            if best_pid is None:
+                best_pid = next((sp for sp in h.get("sample_pids", []) if sp in portraits), None)
+            h["preview_pid"] = best_pid
+            if best_pid and best_pid in self.players_by_pid:
+                h["sample_name"] = self.players_by_pid[best_pid]["full_name"]
+        self.head_combo["values"] = [
+            f"{h['headid']} ({'генерик' if h['is_generic'] else 'геймфейс'}, {h['sample_name']}, x{h['count']})"
+            for h in db.get("head_catalog", [])
+        ]
+        hair_players: dict[int, list[dict]] = {}
+        for p in self.players:
+            r = p.get("appearance", {}).get("RAXG", -1)
+            if r >= 0:
+                hair_players.setdefault(r, []).append(p)
+        self.hair_labels = {-1: HAIR_STYLE_NAMES[-1]}
+        self.hair_preview_pids: dict[int, int] = {}
+        for r in sorted(hair_players.keys()):
+            plist = hair_players[r]
+            best_p = next((x for x in plist if x["pid"] in portraits and str(x["pid"]) not in self.modified_meta), None)
+            if best_p is None:
+                best_p = next((x for x in plist if x["pid"] in portraits), None)
+            self.hair_labels[r] = HAIR_STYLE_NAMES.get(r, f"{r} (Причёска {r})")
+            if best_p is not None:
+                self.hair_preview_pids[r] = best_p["pid"]
+        self.app_combos["RAXG"]["values"] = [self.hair_labels[k] for k in sorted(self.hair_labels.keys())]
+        if hasattr(self, "gameface_tab"):
+            self.gameface_tab.set_head_owners(self.players)
 
         self.league_options, self.teams_by_league = build_filter_options(
             self.leagues, self.teams, self.matched_players
@@ -1060,17 +1544,109 @@ class HeadshotManagerApp:
             shown += f" (+{len(chosen) - 2})"
         return shown
 
-    def _render_card_preview(self, canvas: tk.Canvas, img: Image.Image | None, attr_name: str):
-        bg = Image.new("RGBA", (320, 220), (14, 72, 46, 255))
+    def _render_card_preview(self, canvas: tk.Canvas, img: Image.Image | None, attr_name: str, cw: int = 320, ch: int = 220):
+        bg = Image.new("RGBA", (cw, ch), (14, 72, 46, 255))
         draw = ImageDraw.Draw(bg)
-        draw.rectangle([0, 188, 320, 220], fill=(240, 244, 248, 255))
+        bar_h = int(round(32 * (ch / 220.0)))
+        draw.rectangle([0, ch - bar_h, cw, ch], fill=(240, 244, 248, 255))
         if img is not None:
-            thumb = img.resize((320, 220), Image.LANCZOS)
+            thumb = img.resize((cw, ch), Image.LANCZOS)
             bg.alpha_composite(thumb)
         tk_img = ImageTk.PhotoImage(bg)
         setattr(self, attr_name, tk_img)
         canvas.delete("all")
         canvas.create_image(0, 0, anchor="nw", image=tk_img)
+
+    def _render_icon_preview(self, img: Image.Image | None):
+        bg = Image.new("RGBA", (256, 220), (13, 17, 26, 255))
+        if img is not None:
+            im = img.convert("RGBA")
+            im.thumbnail((220, 200), Image.LANCZOS)
+            bg.alpha_composite(im, ((256 - im.width) // 2, (220 - im.height) // 2))
+        tk_img = ImageTk.PhotoImage(bg)
+        self._head_prev_tk_img = tk_img
+        self.head_prev_canvas.delete("all")
+        self.head_prev_canvas.create_image(0, 0, anchor="nw", image=tk_img)
+
+    def _update_head_preview(self, headid: int):
+        h_entry = getattr(self, "head_catalog", {}).get(headid)
+        icon_info = getattr(self, "appearance_icons", {}).get("heads", {}).get(str(headid))
+        if icon_info:
+            self.head_prev_lbl.config(text=f"3D-голова {headid} (рендер из игры)")
+            try:
+                self._render_icon_preview(decode_appearance_icon(icon_info))
+                return
+            except Exception:
+                pass
+        if not h_entry:
+            self.head_prev_lbl.config(text=f"Голова {headid} (нет образца)")
+            self._render_card_preview(self.head_prev_canvas, None, "_head_prev_tk_img", cw=256, ch=220)
+            return
+        ppid = h_entry.get("preview_pid")
+        kind = "генерик" if h_entry["is_generic"] else "геймфейс"
+        self.head_prev_lbl.config(text=f"Голова {headid} ({kind}: {h_entry['sample_name']})")
+        if ppid and ppid in self.portraits:
+            try:
+                im = decode_slot_to_image(self.portraits[ppid])
+                self._render_card_preview(self.head_prev_canvas, im, "_head_prev_tk_img", cw=256, ch=220)
+                return
+            except Exception:
+                pass
+        self._render_card_preview(self.head_prev_canvas, None, "_head_prev_tk_img", cw=256, ch=220)
+
+    def _on_head_combo_changed(self, _event=None):
+        raw = self.head_var.get().strip().split()[0] if self.head_var.get().strip() else ""
+        try:
+            hid = int(raw)
+        except ValueError:
+            return
+        self._update_head_preview(hid)
+        hl = getattr(self, "hair_labels", {})
+        if hid < 50000:
+            self.app_vars["RAXG"].set(hl.get(-1, "-1 (геймфейс)"))
+        elif self.app_vars["RAXG"].get().startswith("-1"):
+            self.app_vars["RAXG"].set(hl.get(0, "0"))
+
+    def _on_app_combo_changed(self, key: str):
+        raw = self.app_vars[key].get().strip().split()[0] if self.app_vars[key].get().strip() else ""
+        try:
+            val_id = int(raw)
+        except ValueError:
+            return
+        cat_map = {
+            "RAXG": ("hairstyle", "Причёска"),
+            "uGEA": ("haircolor", "Цвет волос"),
+            "Zufj": ("eyecolour", "Цвет глаз"),
+            "YQMS": ("eyebrowstyle", "Брови"),
+            "YVhA": ("haircolor", "Цвет бровей"),
+            "Upwy": ("beardstyle", "Борода"),
+            "oUIh": ("beardcolour", "Цвет бороды"),
+        }
+        cat, title = cat_map.get(key, ("", key))
+        icons = getattr(self, "appearance_icons", {})
+        info = icons.get(cat, {}).get(str(val_id))
+        if info is None and key == "oUIh":
+            info = icons.get("haircolor", {}).get(str(val_id))
+        if info:
+            self.head_prev_lbl.config(text=f"{title}: {self.app_vars[key].get()}")
+            try:
+                self._render_icon_preview(decode_appearance_icon(info))
+                return
+            except Exception:
+                pass
+        if key == "RAXG":
+            ppid = getattr(self, "hair_preview_pids", {}).get(val_id)
+            if ppid and ppid in self.portraits:
+                sample_name = self.players_by_pid[ppid]["full_name"] if ppid in getattr(self, "players_by_pid", {}) else str(ppid)
+                self.head_prev_lbl.config(text=f"Причёска {val_id} (образец: {sample_name})")
+                try:
+                    im = decode_slot_to_image(self.portraits[ppid])
+                    self._render_card_preview(self.head_prev_canvas, im, "_head_prev_tk_img", cw=256, ch=220)
+                    return
+                except Exception:
+                    pass
+        self.head_prev_lbl.config(text=f"{title} {val_id} (нет иконки)")
+        self._render_icon_preview(None)
 
     def _on_select_player(self, _event=None):
         sel = self.listbox.curselection()
@@ -1088,6 +1664,33 @@ class HeadshotManagerApp:
         )
         self.btn_restore.config(state=tk.NORMAL if is_mod and os.path.exists(get_backup_path(p["pid"])) else tk.DISABLED)
         self.btn_install.config(state=tk.NORMAL if self.source_img is not None else tk.DISABLED)
+        self.fname_var.set(p["fname"])
+        self.lname_var.set(p["lname"])
+        self.btn_save_name.config(state=tk.NORMAL)
+        hid = p.get("headid", 0)
+        h_entry = getattr(self, "head_catalog", {}).get(hid)
+        if h_entry:
+            self.head_var.set(
+                f"{hid} ({'генерик' if h_entry['is_generic'] else 'геймфейс'}, {h_entry['sample_name']}, x{h_entry['count']})"
+            )
+        else:
+            self.head_var.set(str(hid))
+        self.btn_save_head.config(state=tk.NORMAL)
+        app = p.get("appearance", {})
+        for k, var in self.app_vars.items():
+            if k in app:
+                v = app[k]
+                if k == "RAXG":
+                    var.set(getattr(self, "hair_labels", {}).get(v, str(v)))
+                elif k in ("uGEA", "YVhA", "oUIh"):
+                    var.set(HAIR_COLOR_NAMES.get(v, str(v)))
+                elif k == "Zufj":
+                    var.set(EYE_COLOR_NAMES.get(v, str(v)))
+                elif k == "Upwy":
+                    var.set(BEARD_STYLE_NAMES.get(v, str(v)))
+                else:
+                    var.set(str(v))
+        self._update_head_preview(hid)
 
         try:
             cur_img = decode_slot_to_image(slot)
@@ -1095,6 +1698,117 @@ class HeadshotManagerApp:
         except Exception as e:
             self._render_card_preview(self.cur_canvas, None, "_cur_tk_img")
             self.player_sub.config(text=f"Ошибка чтения текущего портрета: {e}")
+
+    def _save_player_name(self):
+        if not self.selected_player:
+            return
+        new_fn = self.fname_var.get().strip()
+        new_ln = self.lname_var.get().strip()
+        if not new_fn and not new_ln:
+            messagebox.showwarning("Внимание", "Имя и фамилия не могут быть пустыми.")
+            return
+        p = self.selected_player
+        try:
+            from savedata_sync import record_ubpc_edit, sync_edits_to_all_saves
+
+            self.status_lbl.config(text=f"Сохранение имени для p{p['pid']}...", fg="#EBCB8B")
+            self.root.update_idletasks()
+            cnt = update_player_name_in_chunk185(p["pid"], new_fn, new_ln)
+            record_ubpc_edit(p["pid"], fname=new_fn, lname=new_ln)
+            sv_rep = sync_edits_to_all_saves({p["pid"]: {"fname": new_fn, "lname": new_ln}})
+            p["fname"] = new_fn
+            p["lname"] = new_ln
+            p["full_name"] = f"{new_fn} {new_ln}".strip()
+            self.player_title.config(text=f"{p['full_name']} (p{p['pid']})")
+            self._apply_filter()
+            sv_note = f", сейвов: {sum(1 for x in sv_rep if x['updated'] > 0)}" if sv_rep else ""
+            self.status_lbl.config(text=f"Имя обновлено ({cnt} зап.{sv_note}) для p{p['pid']}!", fg="#A3BE8C")
+            messagebox.showinfo("Готово", f"Имя игрока p{p['pid']} обновлено на:\n{p['full_name']}\n\nОбновлено сохранений (Roster/Карьера): {len(sv_rep)}")
+        except Exception as e:
+            self.status_lbl.config(text="Ошибка сохранения имени", fg="#BF616A")
+            messagebox.showerror("Ошибка", f"Не удалось сохранить имя:\n{e}")
+
+    def _save_player_head(self):
+        if not self.selected_player:
+            return
+        raw = self.head_var.get().strip().split()[0] if self.head_var.get().strip() else ""
+        try:
+            new_hid = int(raw)
+        except ValueError:
+            messagebox.showwarning("Внимание", "Укажите числовой ID головы (например, 60009).")
+            return
+        h_entry = getattr(self, "head_catalog", {}).get(new_hid)
+        new_htex = h_entry["headtexture"] if h_entry else new_hid
+        app_updates: dict[str, int] = {}
+        for k, var in self.app_vars.items():
+            v_str = var.get().strip().split()[0] if var.get().strip() else ""
+            if v_str:
+                try:
+                    app_updates[k] = int(v_str)
+                except ValueError:
+                    pass
+        if new_hid < 50000:
+            app_updates["RAXG"] = -1
+            app_updates["Uyza"] = -1
+        else:
+            if app_updates.get("RAXG", 0) == -1:
+                app_updates["RAXG"] = 0
+            app_updates["Uyza"] = 0
+        if "qgwv" in app_updates:
+            app_updates["NDxv"] = min(app_updates["qgwv"], 1 if app_updates["qgwv"] > 0 else 0)
+
+        p = self.selected_player
+        try:
+            from savedata_sync import record_ubpc_edit, sync_edits_to_all_saves
+
+            self.status_lbl.config(text=f"Сохранение головы {new_hid} и внешности для p{p['pid']}...", fg="#EBCB8B")
+            self.root.update_idletasks()
+            cnt = update_player_ubpc_in_chunk185(
+                p["pid"], new_headid=new_hid, new_headtexture=new_htex, appearance_updates=app_updates
+            )
+            record_ubpc_edit(p["pid"], headid=new_hid, headtexture=new_htex, appearance=app_updates)
+            sv_rep = sync_edits_to_all_saves({
+                p["pid"]: {"headid": new_hid, "headtexture": new_htex, "appearance": app_updates}
+            })
+            p["headid"] = new_hid
+            p["headtexture"] = new_htex
+            p["is_generic"] = new_hid >= 50000
+            p.setdefault("appearance", {}).update(app_updates)
+            if "RAXG" in app_updates:
+                self.app_vars["RAXG"].set(getattr(self, "hair_labels", {}).get(app_updates["RAXG"], str(app_updates["RAXG"])))
+            self._update_head_preview(new_hid)
+            sv_note = f", сейвов: {sum(1 for x in sv_rep if x['updated'] > 0)}" if sv_rep else ""
+            self.status_lbl.config(text=f"Голова {new_hid} и внешность сохранены ({cnt} зап.{sv_note}) для p{p['pid']}!", fg="#A3BE8C")
+            messagebox.showinfo(
+                "Готово",
+                f"Для p{p['pid']} обновлены голова (headid={new_hid}) и параметры внешности!\n"
+                f"Автоматически обновлено сохранений (RosterCustom / Карьера): {len(sv_rep)}"
+            )
+        except Exception as e:
+            self.status_lbl.config(text="Ошибка сохранения головы", fg="#BF616A")
+            messagebox.showerror("Ошибка", f"Не удалось сохранить голову:\n{e}")
+
+    def _sync_all_saves(self):
+        try:
+            from savedata_sync import load_ubpc_edits, sync_edits_to_all_saves
+
+            edits = load_ubpc_edits()
+            if not edits:
+                messagebox.showinfo("Синхронизация", "Пока нет сохранённых правок имён или голов.")
+                return
+            self.status_lbl.config(text="Синхронизация правок во все ростеры и карьеры...", fg="#EBCB8B")
+            self.root.update_idletasks()
+            rep = sync_edits_to_all_saves()
+            if not rep:
+                self.status_lbl.config(text="Сохранения RosterCustom/Franchise не найдены", fg="#A3BE8C")
+                messagebox.showinfo("Синхронизация", "Пользовательских составов или карьер (DATA с ubPc) на диске не найдено.")
+                return
+            lines = [f"- {x['folder']} ({x['display_name']}): обновлено записей {x['updated']}" for x in rep]
+            self.status_lbl.config(text=f"Синхронизировано сохранений: {len(rep)}", fg="#A3BE8C")
+            messagebox.showinfo("Синхронизация завершена", "Обновлены все найденные сохранения:\n\n" + "\n".join(lines))
+        except Exception as e:
+            self.status_lbl.config(text="Ошибка синхронизации сейвов", fg="#BF616A")
+            messagebox.showerror("Ошибка", f"Не удалось синхронизировать сейвы:\n{e}")
 
     def _pick_png(self):
         path = filedialog.askopenfilename(
@@ -1440,8 +2154,9 @@ def self_test():
     assert league_opts[0]["league_id"] is None and league_opts[0]["label"] == "Все"
     assert len(league_opts) >= 20
     assert all("TXT_LEAGUE_" not in o["label"] and "TXT_" not in o["label"] for o in league_opts)
-    assert league_opts[1]["league_id"] == 0 and league_opts[1]["label"] == "NHL"
-    assert league_opts[2]["league_id"] == 1 and league_opts[2]["label"] == "AHL"
+    assert league_opts[1]["league_id"] == -1
+    assert league_opts[2]["league_id"] == 0 and league_opts[2]["label"] == "NHL"
+    assert league_opts[3]["league_id"] == 1 and league_opts[3]["label"] == "AHL"
 
     all_active_teams = get_teams_for_league(teams, matched, None)
     all_active_tids = {t["team_id"] for t in all_active_teams}

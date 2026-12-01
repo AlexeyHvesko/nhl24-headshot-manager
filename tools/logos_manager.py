@@ -354,6 +354,7 @@ def _pack_chunk_exact(raw_parts: list[bytes], max_slot_size: int, label: str) ->
 
 def _update_contentsb_toc(toc_path: str, updates: dict[int, tuple[int, int]]):
     """updates: {cas05_offset: (orig_sz, new_sz)}. Updates both chunk and bundle tables."""
+    os.makedirs(BACKUP_DIR, exist_ok=True)
     bak_toc = os.path.join(BACKUP_DIR, "contentsb.toc.orig")
     if not os.path.exists(bak_toc):
         with open(toc_path, "rb") as src, open(bak_toc, "wb") as dst:
