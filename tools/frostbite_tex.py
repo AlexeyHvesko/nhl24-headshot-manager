@@ -177,7 +177,44 @@ def encode_linear_blocks(img: Image.Image, fmt: int) -> bytes:
         return encode_bc1_linear(img.convert("RGB"))
     if kind == "bc3":
         return encode_image_to_bc3(img.convert("RGBA"))
+    if kind == "bc5":
+        return _encode_bc5_linear(img.convert("RGB"))
     raise RuntimeError(f"Не удалось закодировать формат 0x{fmt:02x} (нет texconv.exe)")
+
+
+def _encode_bc4_channel(ch: np.ndarray) -> bytes:
+    """Vectorized BC4 8-byte block encoder for a single uint8 channel (H x W, multiples of 4)."""
+    h, w = ch.shape
+    bh, bw = h // 4, w // 4
+    blocks = ch.reshape(bh, 4, bw, 4).transpose(0, 2, 1, 3).reshape(bh * bw, 16)
+    c0 = blocks.max(axis=1).astype(np.uint8)
+    c1 = blocks.min(axis=1).astype(np.uint8)
+    # Ensure c0 > c1 when c0 != c1 for 8-value linear ramp
+    same = c0 == c1
+    c0_f = c0.astype(np.float32)
+    c1_f = c1.astype(np.float32)
+    span = np.where(same, 1.0, c0_f - c1_f)
+    # Map values to 0..7 ramp, then convert to BC4 palette indices (0=c0, 1=c1, 2..7=(6..1)/7*c0 + (1..6)/7*c1)
+    q = np.rint(np.clip((c0_f[:, None] - blocks.astype(np.float32)) / span[:, None], 0.0, 1.0) * 7.0).astype(np.uint64)
+    idx_lut = np.array([0, 2, 3, 4, 5, 6, 7, 1], dtype=np.uint64)
+    idx = np.where(same[:, None], np.uint64(0), idx_lut[q])
+    packed = np.zeros(len(blocks), dtype=np.uint64)
+    for pi in range(16):
+        packed |= idx[:, pi] << np.uint64(pi * 3)
+    out = np.empty((len(blocks), 8), dtype=np.uint8)
+    out[:, 0] = c0
+    out[:, 1] = c1
+    for b_i in range(6):
+        out[:, 2 + b_i] = ((packed >> np.uint64(b_i * 8)) & np.uint64(0xFF)).astype(np.uint8)
+    return out.tobytes()
+
+
+def _encode_bc5_linear(img: Image.Image) -> bytes:
+    """Encode RGB PIL image to linear BC5_UNORM (R-BC4 + G-BC4 per 4x4 block)."""
+    arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
+    r_blk = np.frombuffer(_encode_bc4_channel(arr[:, :, 0]), dtype=np.uint8).reshape(-1, 8)
+    g_blk = np.frombuffer(_encode_bc4_channel(arr[:, :, 1]), dtype=np.uint8).reshape(-1, 8)
+    return np.hstack([r_blk, g_blk]).tobytes()
 
 
 def build_swizzled_mipchain(

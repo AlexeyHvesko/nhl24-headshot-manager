@@ -109,7 +109,7 @@ def verify_all(root_dir: str = ROOT_DIR, preview_dir: str | None = None) -> None
     k = _get_rows("kOtt", lambda d: d["vfEq"] == 22)[0]
     assert k["AUsv"] == "Anchorage Kuznechiki" and k["bhQD"] == "Anchorage"
     assert k["cXHn"] == "Kuznechiki"
-    assert k["xsnn"] == "KZK" and k["rbPR"] == "KZK" and k["CsxT"] == 64
+    assert k["xsnn"] == "KZK" and k["rbPR"] == "PHX" and k["CsxT"] == 64
 
     s = _get_rows("StEO", lambda d: d["vfEq"] == 22)[0]
     assert s["bAFc"] == "Kuznechiki Arena" and s["bhQD"] == "Anchorage, AK"

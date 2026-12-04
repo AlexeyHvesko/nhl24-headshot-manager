@@ -398,30 +398,81 @@ def auto_transfer_face(
     return Image.fromarray(np.clip(blended, 0, 255).astype(np.uint8), "RGB")
 
 
-def _update_contentsb_toc_exact(toc_path: str, cas_id: int, off: int, toc_size_pos: int | None, new_sz: int) -> None:
+def _update_contentsb_toc_exact(
+    toc_path: str,
+    cas_id: int,
+    off: int,
+    toc_size_pos: int | None,
+    new_sz: int,
+    orig_sz: int | None = None,
+) -> None:
     os.makedirs(LOGO_BACKUP_DIR, exist_ok=True)
-    bak_toc = os.path.join(LOGO_BACKUP_DIR, "contentsb.toc.orig")
-    if not os.path.exists(bak_toc):
-        with open(toc_path, "rb") as src, open(bak_toc, "wb") as dst:
-            dst.write(src.read())
+    targets = [toc_path]
+    for cand in candidate_game_files("contentsb.toc"):
+        if os.path.normcase(os.path.abspath(cand)) not in {os.path.normcase(os.path.abspath(t)) for t in targets}:
+            targets.append(cand)
 
-    with open(toc_path, "rb") as f:
-        toc = bytearray(f.read())
+    off_be = struct.pack(">I", off)
+    known_old = {sz for sz in (orig_sz,) if sz and sz > 0}
 
-    h = struct.unpack(">16I", toc[0x22C:0x22C + 64])
-    tbl = 0x22C + h[6]
-    for i in range(h[5]):
-        pos = tbl + i * 12
-        _fl, cas_idx, c_off, _c_sz = struct.unpack_from(">HHII", toc, pos)
-        if cas_idx == cas_id and c_off == off:
-            struct.pack_into(">I", toc, pos + 8, new_sz)
+    for cur_toc in targets:
+        if not os.path.exists(cur_toc):
+            continue
+        is_update = "game-UPDATE" in cur_toc or os.path.sep + "Patch" + os.path.sep in cur_toc
+        bak_name = "contentsb_update.toc.orig" if is_update else "contentsb.toc.orig"
+        bak_toc = os.path.join(LOGO_BACKUP_DIR, bak_name)
+        if not os.path.exists(bak_toc):
+            with open(cur_toc, "rb") as src, open(bak_toc, "wb") as dst:
+                dst.write(src.read())
 
-    if toc_size_pos is not None and toc_size_pos + 4 <= len(toc):
-        struct.pack_into(">I", toc, toc_size_pos, new_sz)
+        with open(cur_toc, "rb") as f:
+            toc = bytearray(f.read())
 
-    with open(toc_path, "wb") as f:
-        f.write(toc)
-        f.flush()
+        changed = False
+        h = struct.unpack(">16I", toc[0x22C:0x22C + 64])
+        tbl = 0x22C + h[6]
+        tbl_end = tbl + h[5] * 12
+        for i in range(h[5]):
+            pos = tbl + i * 12
+            _fl, cas_idx, c_off, c_sz = struct.unpack_from(">HHII", toc, pos)
+            if cas_idx == cas_id and c_off == off:
+                if c_sz > 0:
+                    known_old.add(c_sz)
+                if c_sz != new_sz:
+                    struct.pack_into(">I", toc, pos + 8, new_sz)
+                    changed = True
+
+        if cur_toc == toc_path and toc_size_pos is not None and toc_size_pos + 4 <= len(toc):
+            prev_sz = struct.unpack_from(">I", toc, toc_size_pos)[0]
+            if prev_sz > 0:
+                known_old.add(prev_sz)
+            if prev_sz != new_sz:
+                struct.pack_into(">I", toc, toc_size_pos, new_sz)
+                changed = True
+
+        # Update ALL bundle references (including duplicate bundles & game-UPDATE patch bundles)
+        scan_pos = tbl_end
+        while True:
+            hit = toc.find(off_be, scan_pos)
+            if hit == -1 or hit + 8 > len(toc):
+                break
+            cur_sz = struct.unpack_from(">I", toc, hit + 4)[0]
+            prev_word = struct.unpack_from(">I", toc, hit - 4)[0] if hit >= 4 else None
+            prev_pair = struct.unpack_from(">II", toc, hit - 8) if hit >= 8 else (0, 0)
+            is_chunk_ref = (
+                (cur_sz in known_old)
+                or (prev_word == cas_id)
+                or (prev_pair[0] + prev_pair[1] == off and 1024 <= cur_sz <= 2_000_000)
+            )
+            if is_chunk_ref and 1024 <= cur_sz <= 2_000_000 and cur_sz != new_sz:
+                struct.pack_into(">I", toc, hit + 4, new_sz)
+                changed = True
+            scan_pos = hit + 1
+
+        if changed:
+            with open(cur_toc, "wb") as f:
+                f.write(toc)
+                f.flush()
 
 
 def _pack_head_uv_autofit(img_1024: Image.Image, slot: dict, orig_raw_tail: bytes) -> bytes:
@@ -497,7 +548,7 @@ def install_gameface(slot: dict, img_1024_rgb: Image.Image) -> None:
         f.write(packed.ljust(slot["size"], b"\x00"))
         f.flush()
 
-    _update_contentsb_toc_exact(slot["toc_path"], slot["cas_id"], slot["offset"], slot.get("toc_size_pos"), len(packed))
+    _update_contentsb_toc_exact(slot["toc_path"], slot["cas_id"], slot["offset"], slot.get("toc_size_pos"), len(packed), orig_sz=len(orig))
 
 
 def restore_gameface(slot: dict) -> None:
@@ -511,7 +562,7 @@ def restore_gameface(slot: dict) -> None:
         f.seek(slot["offset"])
         f.write(orig)
         f.flush()
-    _update_contentsb_toc_exact(slot["toc_path"], slot["cas_id"], slot["offset"], slot.get("toc_size_pos"), len(orig))
+    _update_contentsb_toc_exact(slot["toc_path"], slot["cas_id"], slot["offset"], slot.get("toc_size_pos"), len(orig), orig_sz=slot.get("size"))
 
 
 def load_modified_gamefaces() -> dict:

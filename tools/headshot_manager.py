@@ -320,15 +320,8 @@ def resolve_cas_path(is_patch: int, cas_idx: int, root_dir: str = ROOT_DIR) -> s
     return os.path.join(root_dir, "game", "Data", "Gen4b", rel_cas)
 
 
-def decompress_chunk185(cas_path: str, offset: int, size: int) -> bytes:
-    """Read and decompress all CAS blocks of Chunk 185 (supports raw flag_hi==0x00 and Oodle 0x70)."""
-    with open(cas_path, "rb") as f:
-        f.seek(offset)
-        chunk = f.read(size)
-    if len(chunk) != size:
-        raise RuntimeError(f"Short read from {cas_path}@{offset}: {len(chunk)} != {size}")
-
-    out = bytearray()
+def _iter_chunk_blocks(chunk: bytes):
+    """Yield (uncompressed_bytes, raw_block_with_header) for each CAS block in chunk."""
     pos = 0
     while pos + 8 <= len(chunk):
         unc, flag_hi, codec, c16 = struct.unpack(">IBBH", chunk[pos:pos + 8])
@@ -338,19 +331,32 @@ def decompress_chunk185(cas_path: str, offset: int, size: int) -> bytes:
             end_pos = pos + 8 + unc
             if end_pos > len(chunk):
                 raise RuntimeError(f"Raw block overflows chunk at {pos}: {end_pos} > {len(chunk)}")
-            out.extend(chunk[pos + 8:end_pos])
+            yield chunk[pos + 8:end_pos], chunk[pos:end_pos]
             pos = end_pos
         elif (flag_hi & 0x01) != 0 and (codec & 0xF0) == 0x70:
-            comp = ((codec & 0x0F) << 16) | c16
+            comp = ((codec & 0xF) << 16) | c16
             end_pos = pos + 8 + comp
             if comp == 0 or end_pos > len(chunk):
                 raise RuntimeError(f"Oodle block overflows chunk at {pos}: comp={comp}")
-            out.extend(oodle_decompress(chunk[pos + 8:end_pos], unc))
+            yield oodle_decompress(chunk[pos + 8:end_pos], unc), chunk[pos:end_pos]
             pos = end_pos
         else:
             raise RuntimeError(
                 f"Unsupported CAS block header at {pos}: unc={unc}, flag_hi=0x{flag_hi:02x}, codec=0x{codec:02x}"
             )
+
+
+def decompress_chunk185(cas_path: str, offset: int, size: int) -> bytes:
+    """Read and decompress all CAS blocks of Chunk 185 (supports raw flag_hi==0x00 and Oodle 0x70)."""
+    with open(cas_path, "rb") as f:
+        f.seek(offset)
+        chunk = f.read(size)
+    if len(chunk) != size:
+        raise RuntimeError(f"Short read from {cas_path}@{offset}: {len(chunk)} != {size}")
+
+    out = bytearray()
+    for unc_part, _raw_blk in _iter_chunk_blocks(chunk):
+        out.extend(unc_part)
     return bytes(out)
 
 
@@ -735,27 +741,64 @@ def _pack_and_write_chunk185(
     toc_path: str,
     bak_c185: str,
 ) -> None:
-    cas_tail_space = os.path.getsize(cas_path) - offset
-    max_slot = max(size, os.path.getsize(bak_c185) if os.path.exists(bak_c185) else size)
-    if cas_idx >= 2 and cas_tail_space >= size:
+    cas_sz = os.path.getsize(cas_path)
+    cas_tail_space = cas_sz - offset
+    with open(cas_path, "rb") as f:
+        f.seek(offset)
+        orig_chunk = f.read(size)
+        tail_after = f.read()
+    can_grow_eof = cas_idx >= 2 and cas_tail_space >= size and not any(tail_after)
+    max_slot = size
+    if can_grow_eof:
         max_slot = cas_tail_space
 
     packed = None
     best_len = None
-    for lvl in (7, 8, 9):
-        cur = bytearray()
-        for p in range(0, len(chunk_bytes), 262144):
-            part = bytes(chunk_bytes[p:p + 262144])
-            comp = oodle_compress_kraken(part, lvl)
-            codec_byte = 0x70 | ((len(comp) >> 16) & 0x0F)
-            c16 = len(comp) & 0xFFFF
-            cur.extend(struct.pack(">IBBH", len(part), 0x11, codec_byte, c16))
-            cur.extend(comp)
-        if best_len is None or len(cur) < best_len:
-            best_len = len(cur)
-        if len(cur) <= max_slot:
-            packed = bytes(cur)
-            break
+
+    # Reuse unchanged original CAS blocks so edits only recompress modified 256KB blocks
+    try:
+        orig_blocks = list(_iter_chunk_blocks(orig_chunk))
+        if sum(len(u) for u, _ in orig_blocks) == len(chunk_bytes):
+            reused = bytearray()
+            u_off = 0
+            for orig_unc, orig_blk in orig_blocks:
+                blen = len(orig_unc)
+                part = bytes(chunk_bytes[u_off:u_off + blen])
+                u_off += blen
+                if part == orig_unc:
+                    reused.extend(orig_blk)
+                else:
+                    best_comp = min(
+                        (oodle_compress_kraken(part, lvl) for lvl in (7, 8, 9)),
+                        key=len,
+                    )
+                    codec_byte = 0x70 | ((len(best_comp) >> 16) & 0x0F)
+                    c16 = len(best_comp) & 0xFFFF
+                    reused.extend(struct.pack(">IBBH", len(part), 0x11, codec_byte, c16))
+                    reused.extend(best_comp)
+            best_len = len(reused)
+            if len(reused) <= max_slot or can_grow_eof:
+                packed = bytes(reused)
+                max_slot = max(max_slot, len(packed))
+    except Exception:
+        packed = None
+
+    if packed is None:
+        for lvl in (9, 8, 7):
+            cur = bytearray()
+            for p in range(0, len(chunk_bytes), 262144):
+                part = bytes(chunk_bytes[p:p + 262144])
+                comp = oodle_compress_kraken(part, lvl)
+                codec_byte = 0x70 | ((len(comp) >> 16) & 0x0F)
+                c16 = len(comp) & 0xFFFF
+                cur.extend(struct.pack(">IBBH", len(part), 0x11, codec_byte, c16))
+                cur.extend(comp)
+            if best_len is None or len(cur) < best_len:
+                best_len = len(cur)
+            if len(cur) <= max_slot or can_grow_eof:
+                packed = bytes(cur)
+                max_slot = max(max_slot, len(packed))
+                break
 
     if packed is None:
         raise RuntimeError(f"Сжатый Chunk 185 ({best_len} Б) превышает лимит слота ({max_slot} Б)")
@@ -1278,13 +1321,8 @@ class HeadshotManagerApp:
         from arena_manager import ArenaTab
         from gameface_manager import GamefaceTab
         from stats_manager import StatsTab
-        from kit_manager import KitTab
         self.gameface_tab = GamefaceTab(self.notebook, on_select_headid=self._jump_to_donor_headid)
         self.logos_tab = LogosTab(self.notebook)
-        self.kit_tab = KitTab(self.notebook)
-        from kuznechiki_uniform_editor import KuznechikiTab
-        self.kuznechiki_tab = KuznechikiTab(self.notebook)
-        self.notebook.add(self.kuznechiki_tab, text="  Кузнечики — формы  ")
         self.arena_tab = ArenaTab(self.notebook)
         self.stats_tab = StatsTab(
             self.notebook,
@@ -1293,7 +1331,6 @@ class HeadshotManagerApp:
         )
         self.notebook.add(self.gameface_tab, text="  Геймфейсы (3D-лица)  ")
         self.notebook.add(self.logos_tab, text="  Логотипы клуба  ")
-        self.notebook.add(self.kit_tab, text="  Форма (Клуб)  ")
         self.notebook.add(self.arena_tab, text="  Арена (Борта)  ")
         self.notebook.add(self.stats_tab, text="  Характеристики / Статы  ")
 

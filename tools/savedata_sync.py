@@ -125,28 +125,91 @@ def _parse_save_display_name(header_bytes: bytes, fallback: str) -> str:
     return fallback
 
 
-def _extract_lz4_t3db(raw: bytes) -> tuple[int, bytearray] | None:
-    lz_off = raw.find(b"\x04\x22\x4d\x18")
+def _parse_saveload_index(idx_path: str) -> list[dict] | None:
+    """Parse variable-chunk EA __SaveLoad INDEX file (48B header + num_chunks*32B per entry)."""
+    if not idx_path or not os.path.exists(idx_path):
+        return None
+    try:
+        with open(idx_path, "rb") as f:
+            d = f.read()
+        entries: list[dict] = []
+        off = 0
+        while off + 48 <= len(d):
+            raw_name = d[off:off + 32]
+            name = raw_name.split(b"\x00", 1)[0].decode("latin-1", errors="ignore")
+            nch, tot = struct.unpack_from("<QQ", d, off + 32)
+            if not name and nch == 0 and tot == 0:
+                break
+            if nch == 0 or off + 48 + nch * 32 > len(d):
+                return None
+            chunks = [struct.unpack_from("<QQQQ", d, off + 48 + i * 32) for i in range(nch)]
+            entries.append({
+                "raw_name": raw_name,
+                "name": name,
+                "total_sz": tot,
+                "chunks": chunks,
+            })
+            off += 48 + nch * 32
+        return entries or None
+    except Exception:
+        return None
+
+
+def _assemble_saveload_entry(raw: bytes, entry: dict) -> bytes:
+    parts = []
+    for s, e, _u1, _u2 in entry["chunks"]:
+        if s > e or e > len(raw):
+            return b""
+        parts.append(raw[s:e])
+    return b"".join(parts)
+
+
+def _decompress_lz4_section(sec_bytes: bytes) -> tuple[int, bytearray] | None:
+    lz_off = sec_bytes.find(b"\x04\x22\x4d\x18")
     if lz_off < 17:
         return None
     sec_off = lz_off - 17
-    old_payload_len = struct.unpack_from("<Q", raw, sec_off)[0]
+    old_payload_len = struct.unpack_from("<Q", sec_bytes, sec_off)[0]
     old_sec_end = sec_off + 16 + old_payload_len
-    if old_payload_len >= 8 and old_sec_end <= len(raw):
-        lz_slice = raw[lz_off:old_sec_end - 4]
+    if old_payload_len >= 8 and old_sec_end <= len(sec_bytes):
+        lz_slice = sec_bytes[lz_off:old_sec_end - 4]
     else:
-        lz_slice = raw[lz_off:]
+        lz_slice = sec_bytes[lz_off:]
     try:
         decomp = bytearray(lz4.frame.decompress(lz_slice))
     except Exception:
         try:
-            decomp = bytearray(lz4.frame.decompress(raw[lz_off:]))
+            decomp = bytearray(lz4.frame.decompress(sec_bytes[lz_off:]))
         except Exception:
             return None
     db_off = decomp.find(b"DB\x00\x08")
     if db_off == -1:
         return None
     return lz_off, decomp
+
+
+def _extract_lz4_t3db(raw: bytes, save_path: str | None = None) -> tuple[int, bytearray] | None:
+    if save_path:
+        idx_path = os.path.join(os.path.dirname(save_path), "INDEX")
+        entries = _parse_saveload_index(idx_path)
+        if entries:
+            for ent in entries:
+                sec = _assemble_saveload_entry(raw, ent)
+                if b"\x04\x22\x4d\x18" in sec:
+                    res = _decompress_lz4_section(sec)
+                    if res:
+                        return res
+    return _decompress_lz4_section(raw)
+
+
+def _extract_save_meta_bytes(raw: bytes, save_path: str, lz_off_fallback: int) -> bytes:
+    idx_path = os.path.join(os.path.dirname(save_path), "INDEX")
+    entries = _parse_saveload_index(idx_path)
+    if entries:
+        meta_parts = [_assemble_saveload_entry(raw, ent) for ent in entries if "MetaData" in ent["name"]]
+        if meta_parts:
+            return b"".join(meta_parts)
+    return raw[:lz_off_fallback]
 
 
 def find_t3db_saves(root_dir: str = ROOT_DIR) -> list[dict]:
@@ -160,22 +223,27 @@ def find_t3db_saves(root_dir: str = ROOT_DIR) -> list[dict]:
         try:
             with open(path, "rb") as f:
                 raw = f.read()
-            parsed = _extract_lz4_t3db(raw)
+            parsed = _extract_lz4_t3db(raw, save_path=path)
             if not parsed:
                 continue
             lz_off, decomp = parsed
             db_off = decomp.find(b"DB\x00\x08")
+            if db_off == -1 or db_off + 24 > len(decomp):
+                continue
             num_tbl = struct.unpack_from("<I", decomp, db_off + 16)[0]
+            if num_tbl == 0 or num_tbl > 4096 or db_off + 24 + num_tbl * 8 > len(decomp):
+                continue
             has_ubpc = any(
                 decomp[db_off + 24 + i * 8:db_off + 28 + i * 8] == b"ubPc"
                 for i in range(num_tbl)
             )
             if not has_ubpc:
                 continue
+            meta_bytes = _extract_save_meta_bytes(raw, path, lz_off)
             results.append({
                 "path": path,
                 "folder": folder,
-                "display_name": _parse_save_display_name(raw[:lz_off], folder),
+                "display_name": _parse_save_display_name(meta_bytes, folder),
             })
         except Exception:
             continue
@@ -410,12 +478,90 @@ def apply_ubpc_edits_to_t3db_buffer(
     return updated_ubpc + updated_dsvy + updated_mhuy
 
 
+def _compress_t3db_section(sec_bytes: bytes, decomp: bytearray) -> bytes:
+    lz_off = sec_bytes.find(b"\x04\x22\x4d\x18")
+    sec_off = lz_off - 17
+    old_payload_len = struct.unpack_from("<Q", sec_bytes, sec_off)[0]
+    old_sec_end = sec_off + 16 + old_payload_len
+    new_lz = lz4.frame.compress(
+        bytes(decomp),
+        compression_level=9,
+        block_size=lz4.frame.BLOCKSIZE_MAX64KB,
+        block_linked=False,
+        content_checksum=True,
+        store_size=False,
+    )
+    comp_flag = sec_bytes[lz_off - 1:lz_off]  # usually b"\x01"
+    new_payload = comp_flag + new_lz + struct.pack("<I", len(decomp))
+    hdr = bytearray(sec_bytes[sec_off:lz_off - 1])
+    struct.pack_into("<Q", hdr, 0, len(new_payload))
+    tail = sec_bytes[old_sec_end:] if old_sec_end <= len(sec_bytes) else b""
+    return sec_bytes[:sec_off] + bytes(hdr) + new_payload + tail
+
+
 def patch_save_file(save_path: str, edits_by_pid: dict[int, dict], root_dir: str = ROOT_DIR) -> int:
     """Decompress savedata DATA, update matching ubPc records + CRC32, and recompress via LZ4 Frame."""
     if not edits_by_pid:
         return 0
     with open(save_path, "rb") as f:
         raw = f.read()
+
+    idx_path = os.path.join(os.path.dirname(save_path), "INDEX")
+    idx_entries = _parse_saveload_index(idx_path)
+
+    os.makedirs(SAVES_BACKUP_DIR, exist_ok=True)
+    folder = os.path.basename(os.path.dirname(save_path))
+    bak_path = os.path.join(SAVES_BACKUP_DIR, f"{folder}_DATA.orig")
+
+    if idx_entries:
+        sections = [_assemble_saveload_entry(raw, ent) for ent in idx_entries]
+        t3db_idx = next(
+            (i for i, sec in enumerate(sections) if b"\x04\x22\x4d\x18" in sec and _decompress_lz4_section(sec)),
+            None,
+        )
+        if t3db_idx is None:
+            raise RuntimeError(f"Не удалось распаковать LZ4 T3DB в {save_path}")
+        _lz_off, decomp = _decompress_lz4_section(sections[t3db_idx])
+        updated = apply_ubpc_edits_to_t3db_buffer(decomp, edits_by_pid)
+        if updated == 0:
+            return 0
+
+        if not os.path.exists(bak_path):
+            shutil.copy2(save_path, bak_path)
+        bak_idx = os.path.join(SAVES_BACKUP_DIR, f"{folder}_INDEX.orig")
+        if os.path.exists(idx_path) and not os.path.exists(bak_idx):
+            shutil.copy2(idx_path, bak_idx)
+
+        sections[t3db_idx] = _compress_t3db_section(sections[t3db_idx], decomp)
+
+        # Write non-T3DB sections in physical order first, then T3DB section last (matches single-chunk SaveLoad layout)
+        phys_order = sorted(
+            [i for i in range(len(idx_entries)) if i != t3db_idx],
+            key=lambda i: idx_entries[i]["chunks"][0][0],
+        ) + [t3db_idx]
+
+        out_data = bytearray()
+        new_spans: dict[int, tuple[int, int, int]] = {}
+        for i in phys_order:
+            s = len(out_data)
+            out_data.extend(sections[i])
+            e = len(out_data)
+            new_spans[i] = (s, e, len(sections[i]))
+
+        new_idx = bytearray()
+        for i, ent in enumerate(idx_entries):
+            s, e, tot = new_spans[i]
+            new_idx.extend(ent["raw_name"])
+            new_idx.extend(struct.pack("<QQ", 1, tot))
+            new_idx.extend(struct.pack("<QQQQ", s, e, 0, 0))
+
+        with open(save_path, "wb") as f:
+            f.write(bytes(out_data))
+            f.flush()
+        with open(idx_path, "wb") as f:
+            f.write(bytes(new_idx))
+            f.flush()
+        return updated
 
     parsed = _extract_lz4_t3db(raw)
     if not parsed:
@@ -426,59 +572,14 @@ def patch_save_file(save_path: str, edits_by_pid: dict[int, dict], root_dir: str
     if updated == 0:
         return 0
 
-    os.makedirs(SAVES_BACKUP_DIR, exist_ok=True)
-    folder = os.path.basename(os.path.dirname(save_path))
-    bak_path = os.path.join(SAVES_BACKUP_DIR, f"{folder}_DATA.orig")
     if not os.path.exists(bak_path):
         shutil.copy2(save_path, bak_path)
 
     sec4_off = lz_off - 17
-    old_payload_len = struct.unpack_from("<Q", raw, sec4_off)[0]
-    old_sec4_total = 16 + old_payload_len
-    old_sec4_end = sec4_off + old_sec4_total
-    tail_bytes = raw[old_sec4_end:] if old_sec4_end <= len(raw) else b""
-
-    new_lz = lz4.frame.compress(
-        bytes(decomp),
-        compression_level=9,
-        block_size=lz4.frame.BLOCKSIZE_MAX64KB,
-        block_linked=False,
-        content_checksum=True,
-        store_size=False,
-    )
-    comp_flag = raw[lz_off - 1:lz_off]  # usually b"\x01"
-    new_sec4 = comp_flag + new_lz + struct.pack("<I", len(decomp))
-    hdr = bytearray(raw[:lz_off - 1])
-    struct.pack_into("<Q", hdr, sec4_off, len(new_sec4))
-
+    new_sec4_block = _compress_t3db_section(raw[sec4_off:], decomp)
     with open(save_path, "wb") as f:
-        f.write(bytes(hdr) + new_sec4 + tail_bytes)
+        f.write(raw[:sec4_off] + new_sec4_block)
         f.flush()
-
-    idx_path = os.path.join(os.path.dirname(save_path), "INDEX")
-    if os.path.exists(idx_path):
-        bak_idx = os.path.join(SAVES_BACKUP_DIR, f"{folder}_INDEX.orig")
-        if not os.path.exists(bak_idx):
-            shutil.copy2(idx_path, bak_idx)
-        with open(idx_path, "rb") as f:
-            idx_buf = bytearray(f.read())
-        new_sec4_total = 16 + len(new_sec4)
-        delta = new_sec4_total - old_sec4_total
-        for r_i in range(len(idx_buf) // 80):
-            base_r = r_i * 80
-            _unk, r_sz, r_off, r_end = struct.unpack_from("<QQQQ", idx_buf, base_r + 32)
-            if r_sz == 0 and r_off == 0 and r_end == 0:
-                continue
-            if r_off == sec4_off:
-                struct.pack_into("<Q", idx_buf, base_r + 40, new_sec4_total)
-                struct.pack_into("<Q", idx_buf, base_r + 56, sec4_off + new_sec4_total)
-            elif r_off >= old_sec4_end:
-                struct.pack_into("<Q", idx_buf, base_r + 48, r_off + delta)
-                struct.pack_into("<Q", idx_buf, base_r + 56, r_end + delta)
-        with open(idx_path, "wb") as f:
-            f.write(bytes(idx_buf))
-            f.flush()
-
     return updated
 
 

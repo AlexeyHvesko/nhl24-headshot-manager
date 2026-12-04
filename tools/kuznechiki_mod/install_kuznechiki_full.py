@@ -180,7 +180,7 @@ def run_install(root_dir: Path) -> None:
         bak = kue.install(cat[kit_key][part], str(png))
         print(f"      -> {kit_key}/{part} installed (rollback: {bak.name})")
 
-    print("[7/7] Installing RBK Home & Away lettering/number atlases...")
+    print("[7/8] Installing RBK Home & Away lettering/number atlases...")
     with tempfile.TemporaryDirectory() as tmp:
         for side, spec, fill, border in RBK_FONT_SPECS:
             slot, _ = kue.resolve(spec)
@@ -191,6 +191,28 @@ def run_install(root_dir: Path) -> None:
             recolored.save(tmp_png)
             bak = kue.install(spec, str(tmp_png))
             print(f"      -> rbk/{side}/font installed (rollback: {bak.name})")
+
+    print("[8/8] Cleaning legacy coyote relief (normal/coeff) on RBK Home & Away jerseys...")
+    from kit_manager import auto_clean_jersey_relief
+
+    j_bak = os.path.join(root_str, "user", "mods_backup", "kuznechiki_mod", "jerseys")
+    os.makedirs(j_bak, exist_ok=True)
+    for side in ("home", "away"):
+        asset = f"content/character/skater/league/nhl/arizona/rbk/{side}/jersey_rbk_arizona_{side}_color"
+        slots = ft.resolve_asset_textures(
+            asset,
+            os.path.join("superbundlelayout", "nhl_installpackage_05", "cas_05.cas"),
+            "contentsb.toc",
+            os.path.join("superbundlelayout", "nhl_installpackage_05", "cas_02.cas"),
+            "contentsb.toc",
+            root_dir=root_str,
+        )
+        for sl in slots:
+            if sl["role"] in ("normal", "coeff"):
+                orig = ft.decode_texture_rgba(ft.open_and_unpack(sl), sl["w"], sl["h"], sl["fmt"])
+                cleaned = auto_clean_jersey_relief(orig, sl["role"])
+                new_off, new_sz = ft.install_texture_slot(sl, cleaned.convert("RGBA"), j_bak)
+                print(f"      -> rbk/{side} {sl['role']} cleaned (off={new_off}, sz={new_sz})")
 
     print("\nAnchorage Kuznechiki full installation complete! You can now launch NHL 24.")
 

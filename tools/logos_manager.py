@@ -525,15 +525,20 @@ def _encode_ui_slot_autofit(framed_512: Image.Image, dim: int, swz_dim: int, slo
 
 
 def _pack_1024_autofit(img_1024_rgb: Image.Image, max_slot_sz: int, label: str) -> bytes:
-    """Pack 1024x1024 RGB image into BC1+Kraken, preserving smooth anti-aliased edges."""
+    """Pack 1024x1024 RGB image into BC1+Kraken, falling back cleanly for tight slots."""
     attempts = [img_1024_rgb]
-    for n_colors in (32, 16, 8):
+    for n_colors in (32, 16, 8, 4, 2):
         attempts.append(img_1024_rgb.quantize(colors=n_colors, method=Image.Quantize.MEDIANCUT).convert("RGB"))
     for work_dim in (512, 256):
         sm = img_1024_rgb.resize((work_dim, work_dim), Image.Resampling.BILINEAR)
-        for n_colors in (16, 8):
+        for n_colors in (16, 8, 4):
             q = sm.quantize(colors=n_colors, method=Image.Quantize.MEDIANCUT).convert("RGB")
             attempts.append(q.resize((1024, 1024), Image.Resampling.BILINEAR))
+    for work_dim in (512, 256, 128):
+        sm = img_1024_rgb.resize((work_dim, work_dim), Image.Resampling.BILINEAR)
+        for n_colors in (8, 4, 2):
+            q = sm.quantize(colors=n_colors, method=Image.Quantize.MEDIANCUT).convert("RGB")
+            attempts.append(q.resize((1024, 1024), Image.Resampling.NEAREST))
 
     for cand in attempts:
         swz = bytes(pyswizzle.ps4_swizzle(encode_bc1_linear(cand), (1024, 1024), (4, 4), 8))
