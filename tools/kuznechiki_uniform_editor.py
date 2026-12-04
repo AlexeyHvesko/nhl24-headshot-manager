@@ -56,39 +56,55 @@ def resolve(spec):
         colors=[r for r in colors if struct.unpack_from('<H',r,22)[0]*struct.unpack_from('<H',r,24)[0]==area]
         if len(colors)>1 and all(r[32:48]==colors[0][32:48] for r in colors):colors=colors[:1]
     if len(colors)!=1:raise RuntimeError('Неоднозначная цветовая карта: '+asset)
-    r=colors[0];guid=r[32:48][::-1];targets=[];slot=None
-    for candidate in (ROOT/'game-UPDATE/Patch/Gen4b'/toc,ROOT/'game/Data/Gen4b'/toc):
+    r=colors[0];guid=r[32:48][::-1];targets=[];slot=None;blocks_cache=None
+    for candidate in (ROOT/'game/Data/Gen4b'/toc,ROOT/'game-UPDATE/Patch/Gen4b'/toc):
         if not candidate.exists():continue
         t=candidate.read_bytes();h=struct.unpack_from('>16I',t,556);gp=t.find(guid,556+h[4],556+h[4]+h[5]*20)
-        if gp<0:continue
-        index=struct.unpack_from('>I',t,gp+16)[0]&0xffffff;dp=556+h[6]+index*4
-        _,cid,off,size=struct.unpack_from('>HHII',t,dp)
-        matches=[s for s in slots if s['orig_full_off']==off and s['orig_full_sz']==size]
-        if not matches:
-            base=ROOT/('game-UPDATE/Patch/Gen4b' if struct.unpack_from('>H',t,dp)[0] else 'game/Data/Gen4b')
+        dp=None
+        if gp>=0:
+            index=struct.unpack_from('>I',t,gp+16)[0]&0xffffff;dp=556+h[6]+index*4
+            is_upd,cid,off,size=struct.unpack_from('>HHII',t,dp)
+        elif slot is not None:
+            pair=struct.pack('>II',slot['orig_full_off'],slot['orig_full_sz'])
+            fp=t.find(pair,556+h[6],556+h[8])
+            if fp>=4:
+                dp=fp-4;is_upd,cid,off,size=struct.unpack_from('>HHII',t,dp)
+            else:
+                off,size=slot['orig_full_off'],slot['orig_full_sz']
+        else:
+            continue
+        if slot is None:
+            base=ROOT/('game-UPDATE/Patch/Gen4b' if is_upd else 'game/Data/Gen4b')
             pixel=base/f'superbundlelayout/nhl_installpackage_{cid>>8:02d}/cas_{cid&255:02d}.cas'
+            if not pixel.exists():
+                alt_base=ROOT/('game/Data/Gen4b' if is_upd else 'game-UPDATE/Patch/Gen4b')
+                pixel=alt_base/f'superbundlelayout/nhl_installpackage_{cid>>8:02d}/cas_{cid&255:02d}.cas'
             if not pixel.exists():continue
             with pixel.open('rb') as pf:pf.seek(off);packed=pf.read(size)
-            raw,blocks=ft.unpack_kraken_chunk(packed,0,len(packed))
+            raw,blocks_cache=ft.unpack_kraken_chunk(packed,0,len(packed))
             w,hh=struct.unpack_from('<HH',r,22)
             if len(raw)<w*hh*ft.FMT_INFO[r[12]][0]//16:continue
-            if slot is None:slot={'cas_path':str(pixel),'orig_full_off':off,'orig_full_sz':size,'unc_sum':len(raw)}
-            hp=t.find(struct.pack('>II',*header_locations[r]),556+h[8])
-            found=[];relative=0
-            for bi,block in enumerate(blocks):
-                pair=struct.pack('>II',off+relative,size-relative)
-                bp=t.find(pair,hp+8,min(len(t),hp+1024)) if hp>=0 else -1
-                if bp>=0:found.append((bp,bi))
-                relative+=block[1]
-            if len(found)>1:raise RuntimeError('Неоднозначная ссылка потоковой текстуры: '+asset)
-            bp,bi=found[0] if found else (None,None)
-            targets.append((candidate,dp,bp,bi))
-            continue
-        s=matches[0]
-        for target in s['toc_targets']:
-            if Path(target['toc_path']).resolve()==candidate.resolve():
-                targets.append((candidate,dp,target['bundle_toc_pos'],target['tail_blk_idx']))
-        if slot is None:slot=dict(s)
+            slot={'cas_path':str(pixel),'orig_full_off':off,'orig_full_sz':size,'unc_sum':len(raw)}
+            cur_blocks=blocks_cache
+        elif (off,size)!=(slot['orig_full_off'],slot['orig_full_sz']):
+            with Path(slot['cas_path']).open('rb') as pf:pf.seek(off);packed=pf.read(size)
+            _,cur_blocks=ft.unpack_kraken_chunk(packed,0,len(packed))
+        else:
+            cur_blocks=blocks_cache
+        stream_start=556+h[8];found=[];relative=0
+        for bi,block in enumerate(cur_blocks):
+            pair=struct.pack('>II',off+relative,size-relative)
+            pos_s=t.find(pair,stream_start)
+            while pos_s>=0:
+                found.append((pos_s,bi))
+                pos_s=t.find(pair,pos_s+8)
+            relative+=block[1]
+        if dp is None and not found:continue
+        if found:
+            for bp,bi in found:
+                targets.append((candidate,dp,bp,bi))
+        else:
+            targets.append((candidate,dp,None,None))
     if slot is None or not targets:raise RuntimeError('Не найдена активная привязка '+asset)
     slot['fmt']=r[12];slot['w'],slot['h']=struct.unpack_from('<HH',r,22)
     return slot,targets
@@ -112,13 +128,19 @@ def install(spec,png):
     with cas.open('ab') as f:off=f.tell();assert off+len(packed)<0xffffffff;f.write(packed)
     with cas.open('rb') as f:f.seek(off);check=f.read(len(packed))
     assert ft.unpack_kraken_chunk(check,0,len(check))[0]==encoded
-    changes=[]
+    changes=[];seen_edits=set()
     for toc,dp,bp,tailidx in targets:
-        t=toc.read_bytes();u=bytearray(t);edits=[(dp+4,struct.pack('>II',off,len(packed)))]
+        t=toc.read_bytes();u=bytearray(t);edits=[]
+        if dp is not None:edits.append((dp+4,struct.pack('>II',off,len(packed))))
         if bp is not None:
             tail=sum(sizes[:tailidx]) if tailidx else 0;edits.append((bp,struct.pack('>II',off+tail,len(packed)-tail)))
+        applied=False
         for pos,new in edits:
+            key=(str(toc),pos)
+            if key in seen_edits:continue
+            seen_edits.add(key);applied=True
             changes.append({'file':str(toc),'pos':pos,'old':t[pos:pos+len(new)].hex(),'new':new.hex()});u[pos:pos+len(new)]=new
+        if not applied:continue
         (backup/(str(len(changes))+'.toc')).write_bytes(t)
         # Journal is durable before modifying pointers.
         (backup/'changes.json').write_text(json.dumps(changes,indent=2))
