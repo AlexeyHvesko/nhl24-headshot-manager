@@ -1278,8 +1278,13 @@ class HeadshotManagerApp:
         from arena_manager import ArenaTab
         from gameface_manager import GamefaceTab
         from stats_manager import StatsTab
+        from kit_manager import KitTab
         self.gameface_tab = GamefaceTab(self.notebook, on_select_headid=self._jump_to_donor_headid)
         self.logos_tab = LogosTab(self.notebook)
+        self.kit_tab = KitTab(self.notebook)
+        from kuznechiki_uniform_editor import KuznechikiTab
+        self.kuznechiki_tab = KuznechikiTab(self.notebook)
+        self.notebook.add(self.kuznechiki_tab, text="  Кузнечики — формы  ")
         self.arena_tab = ArenaTab(self.notebook)
         self.stats_tab = StatsTab(
             self.notebook,
@@ -1288,6 +1293,7 @@ class HeadshotManagerApp:
         )
         self.notebook.add(self.gameface_tab, text="  Геймфейсы (3D-лица)  ")
         self.notebook.add(self.logos_tab, text="  Логотипы клуба  ")
+        self.notebook.add(self.kit_tab, text="  Форма (Клуб)  ")
         self.notebook.add(self.arena_tab, text="  Арена (Борта)  ")
         self.notebook.add(self.stats_tab, text="  Характеристики / Статы  ")
 

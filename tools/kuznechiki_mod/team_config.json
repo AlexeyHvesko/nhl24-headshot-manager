@@ -1,0 +1,22 @@
+{
+  "teamid": 22,
+  "artid": 22,
+  "arenaid": 22,
+  "ahlaffiliate": 64,
+  "team_slug": "arizona",
+  "teamname": "Anchorage Kuznechiki",
+  "cityname": "Anchorage",
+  "nickname": "Kuznechiki",
+  "abbrname": "KZK",
+  "artabbr": "KZK",
+  "arena_name": "Kuznechiki Arena",
+  "arena_city": "Anchorage, AK",
+  "palette": {
+    "primary": "#0B8F59",
+    "secondary": "#B0975F",
+    "tertiary": "#0A0D0B",
+    "dark_emerald": "#0D643B",
+    "amber_accent": "#C89124"
+  },
+  "keep_only_default_jerseys": true
+}

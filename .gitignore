@@ -11,6 +11,8 @@ user/
 # === Временные и исследовательские файлы ===
 tools/__pycache__/
 tools/*.pyc
+**/__pycache__/
+*.pyc
 tools/chunk185_*.bin
 tools/p25291_orig_decomp.bin
 tools/p26034_orig_decomp.bin
